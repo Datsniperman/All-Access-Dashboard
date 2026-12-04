@@ -371,6 +371,11 @@ export class TelemetryHub {
     return this.videoFeeds;
   }
 
+  removeVideoFeed(feedId: string): VideoFeedState[] {
+    this.videoFeeds = this.videoFeeds.filter((f) => f.id !== feedId);
+    return this.videoFeeds;
+  }
+
   /** Subtle live RF/Viewer jitter tick when running in demo/rehearsal mode. */
   tickDemoTelemetry(): void {
     this.rfChannels = this.rfChannels.map((ch, idx) => ({

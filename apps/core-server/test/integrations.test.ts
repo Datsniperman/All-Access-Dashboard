@@ -8,6 +8,8 @@ import { WebSocket } from 'ws';
 import { encodeOscPacket, decodeOscPacket } from '../src/automation/oscEngine.js';
 import { ProPresenterClient } from '../src/integrations/proPresenterClient.js';
 import { NdiDiscovery, buildMdnsPtrQuery } from '../src/integrations/ndiDiscovery.js';
+import { PcoService } from '../src/integrations/pcoService.js';
+import { openDatabase } from '../src/db/database.js';
 import { PluginManager } from '../src/plugins/pluginManager.js';
 import { createCoreServer } from '../src/server.js';
 
@@ -168,6 +170,53 @@ test('CoreServer serves analytics report, CSV export, ESP32 telemetry, and PCO s
     assert.equal(autoPullRes.status, 200);
   } finally {
     await server.stop();
+  }
+});
+
+test('PcoService pushes Live next/prev and toggle_control updates to PCO Services v2 API', async () => {
+  const coreDb = openDatabase(':memory:');
+  const calls: string[] = [];
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    calls.push(`${method} ${url}`);
+
+    if (url.includes('/live?include=current_item_time')) {
+      return new Response(
+        JSON.stringify({
+          data: { id: 'live-99', relationships: { current_item_time: { data: null } } },
+          included: [],
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.endsWith('/go_to_next_item') && calls.filter((c) => c.includes('go_to_next_item')).length === 1) {
+      return new Response('Need control', { status: 403 });
+    }
+    if (url.endsWith('/toggle_control') || url.endsWith('/go_to_next_item')) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const pco = new PcoService(coreDb.db);
+    pco.setRoomBinding('main-auditorium', { serviceTypeId: 'st-1', planId: 'pl-1' });
+    const ok = await pco.pushLiveTransition(
+      'main-auditorium',
+      'next',
+      null,
+      [],
+      { appId: 'app-id', secret: 'secret' },
+    );
+    assert.equal(ok, true);
+    assert.ok(calls.some((c) => c.includes('POST') && c.includes('/live/live-99/toggle_control')));
+    assert.ok(calls.some((c) => c.includes('POST') && c.includes('/live/live-99/go_to_next_item')));
+  } finally {
+    globalThis.fetch = origFetch;
+    coreDb.close();
   }
 });
 

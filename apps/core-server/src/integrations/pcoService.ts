@@ -13,15 +13,46 @@ export interface PcoSyncConfig {
   planId: string;
 }
 
+export interface RoomPcoBinding {
+  serviceTypeId: string;
+  planId: string;
+  liveId?: string;
+}
+
 export class PcoService {
+  private lastPushedAtMs = 0;
+
   constructor(private readonly db: Database.Database) {}
 
-  private hasCredentials(cfg?: Partial<PcoSyncConfig>): cfg is { appId: string; secret: string } {
+  private hasCredentials(
+    cfg?: Partial<PcoSyncConfig>,
+  ): cfg is Partial<PcoSyncConfig> & { appId: string; secret: string } {
     return Boolean(cfg?.appId?.trim() && cfg?.secret?.trim());
   }
 
   private authHeader(appId: string, secret: string): string {
     return `Basic ${Buffer.from(`${appId}:${secret}`).toString('base64')}`;
+  }
+
+  getRoomBinding(roomId: string): RoomPcoBinding | null {
+    const row = this.db
+      .prepare('SELECT value FROM app_meta WHERE key = ?')
+      .get(`pco_binding:${roomId}`) as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      return JSON.parse(row.value) as RoomPcoBinding;
+    } catch {
+      return null;
+    }
+  }
+
+  setRoomBinding(roomId: string, binding: RoomPcoBinding): void {
+    this.db
+      .prepare(
+        `INSERT INTO app_meta (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(`pco_binding:${roomId}`, JSON.stringify(binding));
   }
 
   async listServiceTypes(cfg?: Partial<PcoSyncConfig>): Promise<{
@@ -151,6 +182,7 @@ export class PcoService {
       return { plan: nextPlan, items };
     }
 
+    this.setRoomBinding(roomId, { serviceTypeId, planId: nextPlan.id });
     const { items } = this.syncDemoSundayPlan(roomId, nextPlan.title);
     return { plan: nextPlan, items };
   }
@@ -229,8 +261,151 @@ export class PcoService {
       };
     });
 
+    this.setRoomBinding(roomId, {
+      serviceTypeId: cfg.serviceTypeId,
+      planId: cfg.planId,
+    });
     this.replaceRoomItems(roomId, items);
     return items;
+  }
+
+  /**
+   * Ensures a PCO Live session exists & fetches its live_id + active PCO item ID.
+   */
+  async fetchLiveState(
+    roomId: string,
+    cfg: Partial<PcoSyncConfig>,
+  ): Promise<{ liveId: string; currentPcoItemId: string | null } | null> {
+    if (!this.hasCredentials(cfg)) return null;
+    const binding = this.getRoomBinding(roomId);
+    const serviceTypeId = binding?.serviceTypeId || cfg.serviceTypeId;
+    const planId = binding?.planId || cfg.planId;
+    if (!serviceTypeId || !planId) return null;
+
+    const baseUrl = `https://api.planningcenteronline.com/services/v2/service_types/${encodeURIComponent(
+      serviceTypeId,
+    )}/plans/${encodeURIComponent(planId)}/live`;
+    const headers = {
+      Authorization: this.authHeader(cfg.appId, cfg.secret),
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    };
+
+    const res = await fetch(`${baseUrl}?include=current_item_time`, { headers });
+    if (!res.ok) return null;
+
+    const json = (await res.json()) as {
+      data?: {
+        id: string;
+        relationships?: {
+          current_item_time?: { data?: { id: string } | null };
+          controller?: { data?: { id: string } | null };
+        };
+      } | null;
+      included?: Array<{
+        type: string;
+        id: string;
+        relationships?: {
+          item?: { data?: { id: string } | null };
+        };
+      }>;
+    };
+
+    if (!json.data) return null;
+
+    const liveId = json.data.id;
+    if (binding && binding.liveId !== liveId) {
+      this.setRoomBinding(roomId, { ...binding, liveId });
+    }
+
+    const currentTimeId = json.data.relationships?.current_item_time?.data?.id;
+    const timeInc = json.included?.find(
+      (inc) => inc.type === 'ItemTime' && inc.id === currentTimeId,
+    );
+    const currentPcoItemId = timeInc?.relationships?.item?.data?.id ?? null;
+
+    return { liveId, currentPcoItemId };
+  }
+
+  /**
+   * Two-Way Push: Advances, rewinds, or steps PCO Services Live to match the dashboard's active item.
+   */
+  async pushLiveTransition(
+    roomId: string,
+    direction: 'next' | 'prev' | 'sync_item',
+    targetPcoItemId: string | null,
+    items: ServiceItem[],
+    cfg: Partial<PcoSyncConfig>,
+  ): Promise<boolean> {
+    if (!this.hasCredentials(cfg)) return false;
+    const binding = this.getRoomBinding(roomId);
+    const serviceTypeId = binding?.serviceTypeId || cfg.serviceTypeId;
+    const planId = binding?.planId || cfg.planId;
+    if (!serviceTypeId || !planId) return false;
+
+    const headers = {
+      Authorization: this.authHeader(cfg.appId, cfg.secret),
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    };
+
+    let liveState = await this.fetchLiveState(roomId, cfg);
+    const liveBase = `https://api.planningcenteronline.com/services/v2/service_types/${encodeURIComponent(
+      serviceTypeId,
+    )}/plans/${encodeURIComponent(planId)}/live`;
+
+    // Start a Live session on the plan if one isn't active yet
+    if (!liveState) {
+      const createRes = await fetch(liveBase, { method: 'POST', headers });
+      if (!createRes.ok) return false;
+      liveState = await this.fetchLiveState(roomId, cfg);
+      if (!liveState) return false;
+    }
+
+    const sessionBase = `${liveBase}/${encodeURIComponent(liveState.liveId)}`;
+
+    const postStep = async (action: 'go_to_next_item' | 'go_to_previous_item') => {
+      let r = await fetch(`${sessionBase}/${action}`, { method: 'POST', headers });
+      if (r.status === 403 || r.status === 422) {
+        // Take controller ownership first, then retry the live step
+        await fetch(`${sessionBase}/toggle_control`, { method: 'POST', headers });
+        r = await fetch(`${sessionBase}/${action}`, { method: 'POST', headers });
+      }
+      return r.ok;
+    };
+
+    this.lastPushedAtMs = Date.now();
+
+    if (direction === 'next') {
+      return postStep('go_to_next_item');
+    }
+    if (direction === 'prev') {
+      return postStep('go_to_previous_item');
+    }
+
+    // sync_item (e.g., ProPresenter Auto-Track jumped to a specific song/item)
+    if (!targetPcoItemId) return false;
+    const targetIdx = items.findIndex((i) => i.pcoItemId === targetPcoItemId);
+    if (targetIdx < 0) return false;
+
+    const currentIdx = liveState.currentPcoItemId
+      ? items.findIndex((i) => i.pcoItemId === liveState.currentPcoItemId)
+      : -1;
+
+    if (currentIdx === targetIdx) return true;
+
+    const delta = currentIdx < 0 ? targetIdx + 1 : targetIdx - currentIdx;
+    const steps = Math.min(Math.abs(delta), 15);
+    const action = delta > 0 ? 'go_to_next_item' : 'go_to_previous_item';
+    let ok = true;
+    for (let s = 0; s < steps; s++) {
+      ok = (await postStep(action)) && ok;
+    }
+    return ok;
+  }
+
+  wasRecentlyPushed(withinMs = 4500): boolean {
+    return Date.now() - this.lastPushedAtMs < withinMs;
   }
 
   /**

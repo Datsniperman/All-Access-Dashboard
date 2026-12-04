@@ -2,5 +2,6 @@
 resolver = "2"
 members = [
     "apps/audio-engine",
+    "apps/ndi-bridge",
     "apps/desktop/src-tauri",
 ]

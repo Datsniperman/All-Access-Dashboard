@@ -1,7 +1,9 @@
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
@@ -87,6 +89,18 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   const ndiDiscovery = new NdiDiscovery((ndiSources) => {
     broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { ndiSources } });
   });
+
+  const execFileAsync = promisify(execFile);
+  const resolveNdiBinary = (): string | null => {
+    const candidates = [
+      process.env.ALL_ACCESS_NDI_BIN,
+      path.join(options.workspaceRoot, 'target', 'release', 'all-access-ndi.exe'),
+      path.join(options.workspaceRoot, 'target', 'debug', 'all-access-ndi.exe'),
+      path.join(options.workspaceRoot, 'target', 'release', 'all-access-ndi'),
+      path.join(options.workspaceRoot, 'target', 'debug', 'all-access-ndi'),
+    ].filter((p): p is string => Boolean(p));
+    return candidates.find((p) => fs.existsSync(p)) ?? null;
+  };
 
   const app = Fastify({ logger: false });
   await app.register(cors, { origin: true });
@@ -205,7 +219,11 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     });
   });
 
-  async function applyTimerAndEvaluateRules(roomId: string, payload: TimerAction) {
+  async function applyTimerAndEvaluateRules(
+    roomId: string,
+    payload: TimerAction,
+    pushToPco = true,
+  ) {
     const { timer, itemsChanged } = timerEngine.applyCommand(roomId, payload);
     broadcast({ type: 'timer.state', ts: Date.now(), roomId, payload: timer });
     const items = timerEngine.getServiceItems(roomId);
@@ -219,6 +237,22 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     ) {
       const active = items.find((i) => i.id === timer.activeItemId);
       if (active) {
+        if (pushToPco) {
+          const pcoRec = settingsStore.listIntegrations().find((c) => c.provider === 'pco');
+          const pcoCfg = (pcoRec?.config ?? {}) as Partial<PcoSyncConfig>;
+          if (pcoCfg.appId && pcoCfg.secret) {
+            const dir =
+              payload.action === 'next_item'
+                ? 'next'
+                : payload.action === 'prev_item'
+                  ? 'prev'
+                  : 'sync_item';
+            void pcoService
+              .pushLiveTransition(roomId, dir, active.pcoItemId, items, pcoCfg)
+              .catch(() => {});
+          }
+        }
+
         const fired = await ruleEngine.evaluateTrigger('item.transition', active.itemType);
         if (fired.length > 0) {
           broadcast({
@@ -541,17 +575,110 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     },
   );
 
-  // NDI Auto-Discovery endpoints
+  // NDI Auto-Discovery & Live MJPEG Video Stream endpoints
   app.get('/api/ndi/sources', async () => ndiDiscovery.getSources());
   app.post('/api/ndi/scan', async () => {
     ndiDiscovery.scan();
-    return { ok: true, sources: ndiDiscovery.getSources() };
+    const ndiBin = resolveNdiBinary();
+    const nativeSources: NdiDiscoveredSource[] = [];
+    if (ndiBin) {
+      try {
+        const { stdout } = await execFileAsync(ndiBin, ['--list'], { timeout: 3500 });
+        const list = JSON.parse(stdout.trim() || '[]') as Array<{ name: string; url: string }>;
+        const now = Date.now();
+        for (const item of list) {
+          if (!item.name) continue;
+          const [ipPart, portPart] = item.url.split(':');
+          nativeSources.push({
+            id: `ndi:${item.name}`,
+            name: item.name,
+            host: ipPart || 'localhost',
+            ip: ipPart || '127.0.0.1',
+            port: Number(portPart) || 5961,
+            groups: 'Public',
+            lastSeenMs: now,
+          });
+        }
+      } catch {
+        // Fallback to mDNS sources only
+      }
+    }
+    const mergedMap = new Map<string, NdiDiscoveredSource>();
+    for (const s of ndiDiscovery.getSources()) mergedMap.set(s.id, s);
+    for (const s of nativeSources) mergedMap.set(s.id, s);
+    const sources = Array.from(mergedMap.values());
+    broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { ndiSources: sources } });
+    return { ok: true, sources };
   });
   app.post<{ Body: NdiDiscoveredSource }>('/api/ndi/pin', async (request) => {
     const videoFeeds = telemetryHub.pinNdiFeed(request.body);
     broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { videoFeeds } });
     return videoFeeds;
   });
+  app.delete<{ Params: { id: string } }>('/api/video/feeds/:id', async (request) => {
+    const videoFeeds = telemetryHub.removeVideoFeed(request.params.id);
+    broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { videoFeeds } });
+    return videoFeeds;
+  });
+
+  app.get<{ Querystring: { name?: string; url?: string } }>(
+    '/api/ndi/stream',
+    async (request, reply) => {
+      const ndiBin = resolveNdiBinary();
+      const sourceName = request.query.name?.trim();
+      if (!ndiBin || !sourceName) {
+        return reply.code(404).send({
+          error: !ndiBin ? 'all-access-ndi binary not built' : 'Missing NDI source name',
+        });
+      }
+
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        'Content-Type': 'multipart/x-mixed-replace; boundary=ndi',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Connection: 'close',
+      });
+
+      const args = ['--source', sourceName];
+      if (request.query.url) {
+        args.push('--url', request.query.url);
+      }
+
+      const child = spawn(ndiBin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      let buffer = Buffer.alloc(0);
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        buffer = Buffer.concat([buffer, chunk]);
+        while (buffer.length >= 4) {
+          const frameLen = buffer.readUInt32LE(0);
+          if (frameLen === 0 || frameLen > 10_000_000) {
+            buffer = Buffer.alloc(0);
+            break;
+          }
+          if (buffer.length < 4 + frameLen) break;
+          const jpeg = buffer.subarray(4, 4 + frameLen);
+          buffer = buffer.subarray(4 + frameLen);
+          if (!reply.raw.writableEnded) {
+            reply.raw.write(
+              `--ndi\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n\r\n`,
+            );
+            reply.raw.write(jpeg);
+            reply.raw.write('\r\n');
+          }
+        }
+      });
+
+      const cleanup = () => {
+        if (!child.killed) child.kill();
+        if (!reply.raw.writableEnded) reply.raw.end();
+      };
+
+      request.raw.on('close', cleanup);
+      child.on('exit', () => {
+        if (!reply.raw.writableEnded) reply.raw.end();
+      });
+    },
+  );
 
   app.get('/api/automation/rules', async () => ruleEngine.listRules());
   app.post<{ Body: AutomationRule }>('/api/automation/rules', async (request) => {
@@ -896,6 +1023,7 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   let healthInterval: NodeJS.Timeout | null = null;
   let telemetryInterval: NodeJS.Timeout | null = null;
   let proPresenterInterval: NodeJS.Timeout | null = null;
+  let pcoLiveInterval: NodeJS.Timeout | null = null;
   const lastAlertLevelByRoom = new Map<string, string>();
 
   return {
@@ -945,6 +1073,31 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
           return undefined;
         });
       }, 500);
+
+      // 3-second two-way PCO Services Live poller (syncs inbound advances made inside PCO Live)
+      pcoLiveInterval = setInterval(() => {
+        if (pcoService.wasRecentlyPushed()) return;
+        const pcoRec = settingsStore.listIntegrations().find((c) => c.provider === 'pco');
+        if (!pcoRec?.enabled) return;
+        const cfg = pcoRec.config as Partial<PcoSyncConfig>;
+        if (!cfg.appId || !cfg.secret) return;
+
+        for (const room of timerEngine.getRooms()) {
+          void pcoService.fetchLiveState(room.id, cfg).then((live) => {
+            if (!live?.currentPcoItemId) return;
+            const items = timerEngine.getServiceItems(room.id);
+            const matched = items.find((i) => i.pcoItemId === live.currentPcoItemId);
+            const timer = timerEngine.getTimerState(room.id);
+            if (matched && timer && timer.activeItemId !== matched.id) {
+              void applyTimerAndEvaluateRules(
+                room.id,
+                { action: 'jump_to_item', itemId: matched.id },
+                false,
+              );
+            }
+          });
+        }
+      }, 3000);
 
       // 1-second background telemetry logger + timer threshold rule evaluator + ESP32 broadcast
       telemetryInterval = setInterval(() => {
@@ -1002,6 +1155,7 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       if (healthInterval) clearInterval(healthInterval);
       if (telemetryInterval) clearInterval(telemetryInterval);
       if (proPresenterInterval) clearInterval(proPresenterInterval);
+      if (pcoLiveInterval) clearInterval(pcoLiveInterval);
       audioBridge.stop();
       ndiDiscovery.stop();
       oscEngine.stop();
