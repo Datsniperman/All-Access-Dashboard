@@ -23,6 +23,7 @@ export interface RoomPcoBinding {
 export class PcoService {
   private lastPushedAtMs = 0;
   private cachedMePersonId: string | null = null;
+  private cachedLiveLinks: Record<string, string> = {};
   private liveStatus: PcoLiveStatus = {
     connected: false,
     liveId: null,
@@ -347,6 +348,7 @@ export class PcoService {
 
       type LiveResource = {
         id: string;
+        links?: Record<string, string>;
         relationships?: {
           current_item_time?: { data?: { id: string } | null };
           controller?: { data?: { id: string } | null };
@@ -380,6 +382,7 @@ export class PcoService {
       }
 
       const liveId = liveObj.id;
+      this.cachedLiveLinks = liveObj.links ?? {};
       if (binding && binding.liveId !== liveId) {
         this.setRoomBinding(roomId, { ...binding, liveId });
       }
@@ -429,10 +432,14 @@ export class PcoService {
     if (!live.liveId) return live;
 
     if (!live.hasControl) {
-      const url = `https://api.planningcenteronline.com/services/v2/service_types/${encodeURIComponent(
-        serviceTypeId,
-      )}/plans/${encodeURIComponent(planId)}/live/${encodeURIComponent(live.liveId)}/toggle_control`;
-      const res = await fetch(url, {
+      const url =
+        this.cachedLiveLinks.toggle_control ||
+        (this.cachedLiveLinks.self
+          ? `${this.cachedLiveLinks.self.replace(/\/$/, '')}/toggle_control`
+          : `https://api.planningcenteronline.com/services/v2/service_types/${encodeURIComponent(
+              serviceTypeId,
+            )}/plans/${encodeURIComponent(planId)}/live/toggle_control`);
+      let res = await fetch(url, {
         method: 'POST',
         headers: {
           Authorization: this.authHeader(cfg.appId, cfg.secret),
@@ -440,6 +447,19 @@ export class PcoService {
           'Content-Type': 'application/json',
         },
       });
+      if (res.status === 404) {
+        const altUrl = `https://api.planningcenteronline.com/services/v2/service_types/${encodeURIComponent(
+          serviceTypeId,
+        )}/plans/${encodeURIComponent(planId)}/live/${encodeURIComponent(live.liveId)}/toggle_control`;
+        res = await fetch(altUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: this.authHeader(cfg.appId, cfg.secret),
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+        });
+      }
       if (!res.ok) {
         this.liveStatus = {
           ...this.liveStatus,
@@ -491,18 +511,46 @@ export class PcoService {
       if (!liveState.liveId) return false;
     }
 
-    const sessionBase = `${liveBase}/${encodeURIComponent(liveState.liveId)}`;
+    const buildActionUrls = (action: 'go_to_next_item' | 'go_to_previous_item' | 'toggle_control') => {
+      const urls: string[] = [];
+      if (this.cachedLiveLinks[action]) {
+        urls.push(this.cachedLiveLinks[action]);
+      }
+      if (this.cachedLiveLinks.self) {
+        urls.push(`${this.cachedLiveLinks.self.replace(/\/$/, '')}/${action}`);
+      }
+      // Singleton route: .../plans/{planId}/live/{action}
+      urls.push(`${liveBase}/${action}`);
+      // Id-scoped fallback route: .../plans/{planId}/live/{liveId}/{action}
+      if (liveState.liveId) {
+        urls.push(`${liveBase}/${encodeURIComponent(liveState.liveId)}/${action}`);
+      }
+      return Array.from(new Set(urls));
+    };
+
+    const postAction = async (action: 'go_to_next_item' | 'go_to_previous_item' | 'toggle_control') => {
+      const urls = buildActionUrls(action);
+      let lastRes: Response | null = null;
+      for (const u of urls) {
+        const res = await fetch(u, { method: 'POST', headers });
+        lastRes = res;
+        if (res.status !== 404) {
+          return res;
+        }
+      }
+      return lastRes!;
+    };
 
     // Ensure our token holds Live control before stepping items
     if (!liveState.hasControl) {
-      await fetch(`${sessionBase}/toggle_control`, { method: 'POST', headers });
+      await postAction('toggle_control');
     }
 
     const postStep = async (action: 'go_to_next_item' | 'go_to_previous_item') => {
-      let r = await fetch(`${sessionBase}/${action}`, { method: 'POST', headers });
+      let r = await postAction(action);
       if (r.status === 403 || r.status === 422) {
-        await fetch(`${sessionBase}/toggle_control`, { method: 'POST', headers });
-        r = await fetch(`${sessionBase}/${action}`, { method: 'POST', headers });
+        await postAction('toggle_control');
+        r = await postAction(action);
       }
       if (!r.ok) {
         this.liveStatus = {

@@ -215,8 +215,8 @@ test('PcoService pushes Live next/prev and toggle_control updates to PCO Service
       { appId: 'app-id', secret: 'secret' },
     );
     assert.equal(ok, true);
-    assert.ok(calls.some((c) => c.includes('POST') && c.includes('/live/live-99/toggle_control')));
-    assert.ok(calls.some((c) => c.includes('POST') && c.includes('/live/live-99/go_to_next_item')));
+    assert.ok(calls.some((c) => c.includes('POST') && c.includes('/live/toggle_control')));
+    assert.ok(calls.some((c) => c.includes('POST') && c.includes('/live/go_to_next_item')));
   } finally {
     globalThis.fetch = origFetch;
     coreDb.close();
