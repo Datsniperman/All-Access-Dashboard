@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type {
+  PcoLiveStatus,
   PcoPlanSummary,
   PcoServiceType,
   ServiceItem,
@@ -21,8 +22,22 @@ export interface RoomPcoBinding {
 
 export class PcoService {
   private lastPushedAtMs = 0;
+  private cachedMePersonId: string | null = null;
+  private liveStatus: PcoLiveStatus = {
+    connected: false,
+    liveId: null,
+    hasControl: false,
+    controllerName: null,
+    currentPcoItemId: null,
+    lastError: null,
+    lastSyncedAtMs: null,
+  };
 
   constructor(private readonly db: Database.Database) {}
+
+  getLiveStatus(): PcoLiveStatus {
+    return this.liveStatus;
+  }
 
   private hasCredentials(
     cfg?: Partial<PcoSyncConfig>,
@@ -53,6 +68,21 @@ export class PcoService {
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       )
       .run(`pco_binding:${roomId}`, JSON.stringify(binding));
+  }
+
+  private async getMePersonId(appId: string, secret: string): Promise<string | null> {
+    if (this.cachedMePersonId) return this.cachedMePersonId;
+    try {
+      const res = await fetch('https://api.planningcenteronline.com/services/v2/me', {
+        headers: { Authorization: this.authHeader(appId, secret), Accept: 'application/json' },
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as { data?: { id?: string } };
+      this.cachedMePersonId = json.data?.id ?? null;
+      return this.cachedMePersonId;
+    } catch {
+      return null;
+    }
   }
 
   async listServiceTypes(cfg?: Partial<PcoSyncConfig>): Promise<{
@@ -158,9 +188,6 @@ export class PcoService {
     };
   }
 
-  /**
-   * Auto-picks the nearest upcoming weekly plan for `serviceTypeId` and syncs its Run of Show.
-   */
   async syncNextWeeklyPlan(
     roomId: string,
     serviceTypeId: string,
@@ -187,10 +214,6 @@ export class PcoService {
     return { plan: nextPlan, items };
   }
 
-  /**
-   * Fetches a live Planning Center Services v2 plan (items, song keys, BPM, arrangements, team)
-   * using Basic Auth (`appId:secret`) and persists them into `service_items`.
-   */
   async syncLivePlan(roomId: string, cfg: PcoSyncConfig): Promise<ServiceItem[]> {
     const url = `https://api.planningcenteronline.com/services/v2/service_types/${encodeURIComponent(
       cfg.serviceTypeId,
@@ -266,21 +289,37 @@ export class PcoService {
       planId: cfg.planId,
     });
     this.replaceRoomItems(roomId, items);
+    await this.fetchLiveState(roomId, cfg);
     return items;
   }
 
   /**
-   * Ensures a PCO Live session exists & fetches its live_id + active PCO item ID.
+   * Queries PCO Services v2 Live session (handling both JSON:API array and single-object `data`).
    */
   async fetchLiveState(
     roomId: string,
     cfg: Partial<PcoSyncConfig>,
-  ): Promise<{ liveId: string; currentPcoItemId: string | null } | null> {
-    if (!this.hasCredentials(cfg)) return null;
+  ): Promise<PcoLiveStatus> {
+    if (!this.hasCredentials(cfg)) {
+      this.liveStatus = {
+        ...this.liveStatus,
+        connected: false,
+        lastError: 'Missing PCO Application ID or Secret',
+      };
+      return this.liveStatus;
+    }
+
     const binding = this.getRoomBinding(roomId);
     const serviceTypeId = binding?.serviceTypeId || cfg.serviceTypeId;
     const planId = binding?.planId || cfg.planId;
-    if (!serviceTypeId || !planId) return null;
+    if (!serviceTypeId || !planId) {
+      this.liveStatus = {
+        ...this.liveStatus,
+        connected: false,
+        lastError: 'Select and load a PCO plan first',
+      };
+      return this.liveStatus;
+    }
 
     const baseUrl = `https://api.planningcenteronline.com/services/v2/service_types/${encodeURIComponent(
       serviceTypeId,
@@ -291,40 +330,125 @@ export class PcoService {
       'Content-Type': 'application/json',
     };
 
-    const res = await fetch(`${baseUrl}?include=current_item_time`, { headers });
-    if (!res.ok) return null;
+    try {
+      const [meId, res] = await Promise.all([
+        this.getMePersonId(cfg.appId, cfg.secret),
+        fetch(`${baseUrl}?include=controller,current_item_time`, { headers }),
+      ]);
 
-    const json = (await res.json()) as {
-      data?: {
+      if (!res.ok) {
+        this.liveStatus = {
+          ...this.liveStatus,
+          connected: false,
+          lastError: `PCO Live HTTP ${res.status}`,
+        };
+        return this.liveStatus;
+      }
+
+      type LiveResource = {
         id: string;
         relationships?: {
           current_item_time?: { data?: { id: string } | null };
           controller?: { data?: { id: string } | null };
         };
-      } | null;
-      included?: Array<{
-        type: string;
-        id: string;
-        relationships?: {
-          item?: { data?: { id: string } | null };
+      };
+
+      const json = (await res.json()) as {
+        data?: LiveResource | LiveResource[] | null;
+        included?: Array<{
+          type: string;
+          id: string;
+          attributes?: Record<string, unknown>;
+          relationships?: {
+            item?: { data?: { id: string } | null };
+          };
+        }>;
+      };
+
+      const liveObj = Array.isArray(json.data) ? json.data[0] : json.data;
+      if (!liveObj) {
+        this.liveStatus = {
+          connected: false,
+          liveId: null,
+          hasControl: false,
+          controllerName: null,
+          currentPcoItemId: null,
+          lastError: 'No active PCO Live session for this plan yet',
+          lastSyncedAtMs: Date.now(),
         };
-      }>;
-    };
+        return this.liveStatus;
+      }
 
-    if (!json.data) return null;
+      const liveId = liveObj.id;
+      if (binding && binding.liveId !== liveId) {
+        this.setRoomBinding(roomId, { ...binding, liveId });
+      }
 
-    const liveId = json.data.id;
-    if (binding && binding.liveId !== liveId) {
-      this.setRoomBinding(roomId, { ...binding, liveId });
+      const controllerId = liveObj.relationships?.controller?.data?.id ?? null;
+      const controllerPerson = json.included?.find(
+        (inc) => inc.type === 'Person' && inc.id === controllerId,
+      );
+      const controllerName =
+        (controllerPerson?.attributes?.full_name as string | undefined) ??
+        (controllerId ? `Person #${controllerId}` : null);
+
+      const currentTimeId = liveObj.relationships?.current_item_time?.data?.id;
+      const timeInc = json.included?.find(
+        (inc) => inc.type === 'ItemTime' && inc.id === currentTimeId,
+      );
+      const currentPcoItemId = timeInc?.relationships?.item?.data?.id ?? null;
+
+      this.liveStatus = {
+        connected: true,
+        liveId,
+        hasControl: Boolean(controllerId && (!meId || controllerId === meId)),
+        controllerName,
+        currentPcoItemId,
+        lastError: null,
+        lastSyncedAtMs: Date.now(),
+      };
+      return this.liveStatus;
+    } catch (err) {
+      this.liveStatus = {
+        ...this.liveStatus,
+        connected: false,
+        lastError: err instanceof Error ? err.message : 'PCO Live request failed',
+      };
+      return this.liveStatus;
     }
+  }
 
-    const currentTimeId = json.data.relationships?.current_item_time?.data?.id;
-    const timeInc = json.included?.find(
-      (inc) => inc.type === 'ItemTime' && inc.id === currentTimeId,
-    );
-    const currentPcoItemId = timeInc?.relationships?.item?.data?.id ?? null;
+  async takeLiveControl(roomId: string, cfg: Partial<PcoSyncConfig>): Promise<PcoLiveStatus> {
+    if (!this.hasCredentials(cfg)) return this.liveStatus;
+    const binding = this.getRoomBinding(roomId);
+    const serviceTypeId = binding?.serviceTypeId || cfg.serviceTypeId;
+    const planId = binding?.planId || cfg.planId;
+    if (!serviceTypeId || !planId) return this.liveStatus;
 
-    return { liveId, currentPcoItemId };
+    const live = await this.fetchLiveState(roomId, cfg);
+    if (!live.liveId) return live;
+
+    if (!live.hasControl) {
+      const url = `https://api.planningcenteronline.com/services/v2/service_types/${encodeURIComponent(
+        serviceTypeId,
+      )}/plans/${encodeURIComponent(planId)}/live/${encodeURIComponent(live.liveId)}/toggle_control`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: this.authHeader(cfg.appId, cfg.secret),
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+      });
+      if (!res.ok) {
+        this.liveStatus = {
+          ...this.liveStatus,
+          lastError: `Take Control failed: HTTP ${res.status}`,
+        };
+        return this.liveStatus;
+      }
+    }
+    return this.fetchLiveState(roomId, cfg);
   }
 
   /**
@@ -349,57 +473,73 @@ export class PcoService {
       'Content-Type': 'application/json',
     };
 
-    let liveState = await this.fetchLiveState(roomId, cfg);
     const liveBase = `https://api.planningcenteronline.com/services/v2/service_types/${encodeURIComponent(
       serviceTypeId,
     )}/plans/${encodeURIComponent(planId)}/live`;
 
-    // Start a Live session on the plan if one isn't active yet
-    if (!liveState) {
+    let liveState = await this.fetchLiveState(roomId, cfg);
+    if (!liveState.liveId) {
       const createRes = await fetch(liveBase, { method: 'POST', headers });
-      if (!createRes.ok) return false;
+      if (!createRes.ok) {
+        this.liveStatus = {
+          ...this.liveStatus,
+          lastError: `Could not start PCO Live session (HTTP ${createRes.status})`,
+        };
+        return false;
+      }
       liveState = await this.fetchLiveState(roomId, cfg);
-      if (!liveState) return false;
+      if (!liveState.liveId) return false;
     }
 
     const sessionBase = `${liveBase}/${encodeURIComponent(liveState.liveId)}`;
 
+    // Ensure our token holds Live control before stepping items
+    if (!liveState.hasControl) {
+      await fetch(`${sessionBase}/toggle_control`, { method: 'POST', headers });
+    }
+
     const postStep = async (action: 'go_to_next_item' | 'go_to_previous_item') => {
       let r = await fetch(`${sessionBase}/${action}`, { method: 'POST', headers });
       if (r.status === 403 || r.status === 422) {
-        // Take controller ownership first, then retry the live step
         await fetch(`${sessionBase}/toggle_control`, { method: 'POST', headers });
         r = await fetch(`${sessionBase}/${action}`, { method: 'POST', headers });
       }
-      return r.ok;
+      if (!r.ok) {
+        this.liveStatus = {
+          ...this.liveStatus,
+          lastError: `PCO Live ${action} failed: HTTP ${r.status}`,
+        };
+        return false;
+      }
+      return true;
     };
 
     this.lastPushedAtMs = Date.now();
+    let ok = true;
 
     if (direction === 'next') {
-      return postStep('go_to_next_item');
+      ok = await postStep('go_to_next_item');
+    } else if (direction === 'prev') {
+      ok = await postStep('go_to_previous_item');
+    } else if (targetPcoItemId) {
+      const targetIdx = items.findIndex((i) => i.pcoItemId === targetPcoItemId);
+      if (targetIdx >= 0) {
+        const currentIdx = liveState.currentPcoItemId
+          ? items.findIndex((i) => i.pcoItemId === liveState.currentPcoItemId)
+          : -1;
+        if (currentIdx !== targetIdx) {
+          const delta = currentIdx < 0 ? targetIdx + 1 : targetIdx - currentIdx;
+          const steps = Math.min(Math.abs(delta), 15);
+          const action = delta > 0 ? 'go_to_next_item' : 'go_to_previous_item';
+          for (let s = 0; s < steps; s++) {
+            ok = (await postStep(action)) && ok;
+          }
+        }
+      }
     }
-    if (direction === 'prev') {
-      return postStep('go_to_previous_item');
-    }
 
-    // sync_item (e.g., ProPresenter Auto-Track jumped to a specific song/item)
-    if (!targetPcoItemId) return false;
-    const targetIdx = items.findIndex((i) => i.pcoItemId === targetPcoItemId);
-    if (targetIdx < 0) return false;
-
-    const currentIdx = liveState.currentPcoItemId
-      ? items.findIndex((i) => i.pcoItemId === liveState.currentPcoItemId)
-      : -1;
-
-    if (currentIdx === targetIdx) return true;
-
-    const delta = currentIdx < 0 ? targetIdx + 1 : targetIdx - currentIdx;
-    const steps = Math.min(Math.abs(delta), 15);
-    const action = delta > 0 ? 'go_to_next_item' : 'go_to_previous_item';
-    let ok = true;
-    for (let s = 0; s < steps; s++) {
-      ok = (await postStep(action)) && ok;
+    if (ok) {
+      await this.fetchLiveState(roomId, cfg);
     }
     return ok;
   }
@@ -408,9 +548,6 @@ export class PcoService {
     return Date.now() - this.lastPushedAtMs < withinMs;
   }
 
-  /**
-   * Simulates a two-way PCO Services sync for offline/demo rehearsal without PCO credentials.
-   */
   syncDemoSundayPlan(
     roomId: string,
     planLabel = 'Sunday Experience',

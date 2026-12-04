@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Responsive, WidthProvider, type Layout } from 'react-grid-layout';
 import type {
+  AudioRouteConfig,
   DashboardPreset,
   RtaSmoothing,
   SystemSnapshot,
@@ -40,6 +41,8 @@ interface DashboardGridProps {
   onToggleAudioSimulation: (enabled: boolean) => void;
   onStartAudioCapture: (deviceId: string, sampleRate: number, bufferSize: number) => void;
   onStopAudioCapture: () => void;
+  onResetLeq: () => void;
+  onSaveAudioRoute: (route: AudioRouteConfig) => void;
   onChangeRtaSmoothing: (smoothing: RtaSmoothing) => void;
   onShowCommand: (payload: Extract<WsClientMessage, { type: 'show.command' }>['payload']) => void;
 }
@@ -56,6 +59,8 @@ export function DashboardGrid({
   onToggleAudioSimulation,
   onStartAudioCapture,
   onStopAudioCapture,
+  onResetLeq,
+  onSaveAudioRoute,
   onChangeRtaSmoothing,
   onShowCommand,
 }: DashboardGridProps) {
@@ -96,6 +101,12 @@ export function DashboardGrid({
   const handleRemoveWidget = (widgetId: string) => {
     if (preset.isLocked) return;
     onSaveWidgets(preset.widgets.filter((w) => w.id !== widgetId));
+  };
+
+  const handleUpdateWidgetSettings = (widgetId: string, nextSettings: Record<string, unknown>) => {
+    onSaveWidgets(
+      preset.widgets.map((w) => (w.id === widgetId ? { ...w, settings: nextSettings } : w)),
+    );
   };
 
   const roomScopedTypes = new Set(['show-timer', 'over-under', 'run-of-show', 'stage-gear']);
@@ -146,6 +157,7 @@ export function DashboardGrid({
                   room={room}
                   timer={timer}
                   items={items}
+                  pcoLive={snapshot.pcoLive}
                   onCommand={onTimerCommand}
                   onSyncPcoDemo={(rid) =>
                     onShowCommand({ target: 'pco', action: 'sync_demo', roomId: rid })
@@ -179,7 +191,12 @@ export function DashboardGrid({
               {widget.widgetType === 'spl-meter' && (
                 <SplMeterWidget
                   meters={snapshot.audioMeters}
+                  routes={snapshot.audioRoutes}
                   smaart={snapshot.smaart}
+                  settings={widget.settings}
+                  onUpdateSettings={(next) => handleUpdateWidgetSettings(widget.id, next)}
+                  onSaveAudioRoute={onSaveAudioRoute}
+                  onResetLeq={onResetLeq}
                   onToggleSimulation={onToggleAudioSimulation}
                 />
               )}
@@ -236,6 +253,7 @@ export function DashboardGrid({
                   onObsToggleRecord={() =>
                     onShowCommand({ target: 'obs', action: 'toggle_record' })
                   }
+                  onObsSync={() => onShowCommand({ target: 'obs', action: 'sync' })}
                   onVmixCut={(input) => onShowCommand({ target: 'vmix', action: 'cut', input })}
                   onQsysControl={(name, value) =>
                     onShowCommand({ target: 'qsys', action: 'set_control', name, value })

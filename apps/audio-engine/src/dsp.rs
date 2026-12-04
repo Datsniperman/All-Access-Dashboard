@@ -13,6 +13,7 @@ pub struct RtaBand {
 pub struct SplState {
     pub fast_energy: f64,
     pub slow_energy: f64,
+    pub impulse_energy: f64,
     pub leq_energy_sum: f64,
     pub leq_samples: u64,
 }
@@ -22,26 +23,35 @@ impl SplState {
         Self {
             fast_energy: 1e-12,
             slow_energy: 1e-12,
+            impulse_energy: 1e-12,
             leq_energy_sum: 0.0,
             leq_samples: 0,
         }
     }
 
-    /// Updates Fast (125 ms), Slow (1000 ms), and integrated Leq SPL values from linear RMS^2.
-    pub fn push_block(&mut self, mean_square: f64, block_duration_sec: f64, cal_offset_db: f64) -> (f64, f64, f64) {
+    /// Updates Fast (125 ms), Slow (1000 ms), Impulse (35 ms attack), and integrated Leq SPL values.
+    pub fn push_block(&mut self, mean_square: f64, block_duration_sec: f64, cal_offset_db: f64) -> (f64, f64, f64, f64) {
         let alpha_fast = 1.0 - (-block_duration_sec / 0.125).exp();
         let alpha_slow = 1.0 - (-block_duration_sec / 1.0).exp();
+        let alpha_imp = 1.0 - (-block_duration_sec / 0.035).exp();
 
         let energy = mean_square.max(1e-12);
         self.fast_energy = (1.0 - alpha_fast) * self.fast_energy + alpha_fast * energy;
         self.slow_energy = (1.0 - alpha_slow) * self.slow_energy + alpha_slow * energy;
+        self.impulse_energy = if energy > self.impulse_energy {
+            (1.0 - alpha_imp) * self.impulse_energy + alpha_imp * energy
+        } else {
+            // Standard IEC 61672 Impulse decay ~1500 ms
+            let alpha_decay = 1.0 - (-block_duration_sec / 1.5).exp();
+            (1.0 - alpha_decay) * self.impulse_energy + alpha_decay * energy
+        };
         self.leq_energy_sum += energy;
         self.leq_samples += 1;
 
         let leq_avg = (self.leq_energy_sum / (self.leq_samples.max(1) as f64)).max(1e-12);
         let to_db = |e: f64| -> f64 { 10.0 * e.log10() + cal_offset_db };
 
-        (to_db(self.fast_energy), to_db(self.slow_energy), to_db(leq_avg))
+        (to_db(self.fast_energy), to_db(self.slow_energy), to_db(self.impulse_energy), to_db(leq_avg))
     }
 }
 

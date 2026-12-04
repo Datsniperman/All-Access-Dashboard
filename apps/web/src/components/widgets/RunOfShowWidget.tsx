@@ -3,6 +3,7 @@ import {
   Calendar,
   Clock,
   Film,
+  Hand,
   MessageSquare,
   Music,
   Play,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   formatClockMs,
+  type PcoLiveStatus,
   type PcoPlanSummary,
   type PcoServiceType,
   type Room,
@@ -23,6 +25,7 @@ interface RunOfShowWidgetProps {
   room?: Room;
   timer?: RoomTimerState;
   items: ServiceItem[];
+  pcoLive: PcoLiveStatus;
   onCommand: (roomId: string, action: TimerAction) => void;
   onSyncPcoDemo: (roomId: string) => void;
 }
@@ -46,6 +49,7 @@ export function RunOfShowWidget({
   room,
   timer,
   items,
+  pcoLive,
   onCommand,
 }: RunOfShowWidgetProps) {
   const [serviceTypes, setServiceTypes] = useState<PcoServiceType[]>([]);
@@ -146,6 +150,14 @@ export function RunOfShowWidget({
     }
   };
 
+  const handleTakeControl = async () => {
+    await fetch('/api/pco/live/take-control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: room.id }),
+    });
+  };
+
   return (
     <div className="flex flex-col gap-2">
       {/* PCO Plan Selector & Weekly Auto-Pull Bar */}
@@ -164,7 +176,6 @@ export function RunOfShowWidget({
             value={selectedServiceType}
             onChange={(e) => setSelectedServiceType(e.target.value)}
             className="max-w-[140px] rounded border border-[#1e2633] bg-[#0e131b] px-1.5 py-0.5 text-slate-200"
-            title="Select PCO Service Type"
           >
             {serviceTypes.map((st) => (
               <option key={st.id} value={st.id}>
@@ -176,7 +187,6 @@ export function RunOfShowWidget({
             value={selectedPlanId}
             onChange={(e) => setSelectedPlanId(e.target.value)}
             className="max-w-[175px] rounded border border-[#1e2633] bg-[#0e131b] px-1.5 py-0.5 text-sky-200"
-            title="Select Weekly PCO Plan"
           >
             {plans.map((pl) => (
               <option key={pl.id} value={pl.id}>
@@ -193,7 +203,6 @@ export function RunOfShowWidget({
             disabled={syncing}
             onClick={() => void handleAutoPullNextWeek()}
             className="flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
-            title="Auto-pull the nearest upcoming weekly plan"
           >
             <Calendar className="h-3 w-3" /> Auto-Pull Week
           </button>
@@ -202,12 +211,47 @@ export function RunOfShowWidget({
             disabled={syncing}
             onClick={() => void handlePullSelected()}
             className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
-            title="Load selected plan"
           >
             <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} /> Load
           </button>
         </div>
       </div>
+
+      {/* PCO Live Two-Way Control Status Strip */}
+      {pcoMode === 'live' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#18202c] bg-[#080b10] px-2 py-1 font-mono text-[10px]">
+          <div className="flex items-center gap-2">
+            <span
+              className={`rounded px-1.5 py-0.5 font-bold ${
+                pcoLive.hasControl
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : pcoLive.connected
+                    ? 'bg-amber-500/20 text-amber-300'
+                    : 'bg-red-500/20 text-red-300'
+              }`}
+            >
+              {pcoLive.hasControl
+                ? 'PCO LIVE: CONTROLLING'
+                : pcoLive.connected
+                  ? `CTRL: ${pcoLive.controllerName ?? 'NONE'}`
+                  : 'PCO LIVE: DISCONNECTED'}
+            </span>
+            {pcoLive.lastError && (
+              <span className="truncate text-amber-300">{pcoLive.lastError}</span>
+            )}
+          </div>
+
+          {!pcoLive.hasControl && (
+            <button
+              type="button"
+              onClick={() => void handleTakeControl()}
+              className="flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-amber-200 hover:bg-amber-500/25"
+            >
+              <Hand className="h-3 w-3" /> Take PCO Control
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Items Queue */}
       <div className="flex flex-col gap-1.5">

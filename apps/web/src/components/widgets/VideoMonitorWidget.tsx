@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pin, Radar, Trash2, Video } from 'lucide-react';
+import { Maximize2, Minimize2, Pin, Radar, Trash2, Video } from 'lucide-react';
 import type { NdiDiscoveredSource, VideoFeedState } from '@all-access/protocol';
 
 interface VideoMonitorWidgetProps {
@@ -9,7 +9,6 @@ interface VideoMonitorWidgetProps {
 
 function getNdiStreamUrl(feed: VideoFeedState): string | null {
   if (feed.sourceType !== 'ndi' || !feed.url.startsWith('ndi://')) return null;
-  // Skip the seeded placeholder feed that has no real IP
   if (feed.url.includes('FOH-SWITCHER')) return null;
   const withoutProto = feed.url.slice('ndi://'.length);
   const slashIdx = withoutProto.indexOf('/');
@@ -23,6 +22,7 @@ function getNdiStreamUrl(feed: VideoFeedState): string | null {
 
 export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProps) {
   const [scanning, setScanning] = useState(false);
+  const [focusedFeedId, setFocusedFeedId] = useState<string | null>(null);
   const [failedStreams, setFailedStreams] = useState<Record<string, boolean>>({});
 
   const handleScanNdi = async () => {
@@ -44,8 +44,74 @@ export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProp
   };
 
   const handleRemoveFeed = async (feedId: string) => {
+    if (focusedFeedId === feedId) setFocusedFeedId(null);
     await fetch(`/api/video/feeds/${encodeURIComponent(feedId)}`, { method: 'DELETE' });
   };
+
+  const focusedFeed = focusedFeedId ? feeds.find((f) => f.id === focusedFeedId) : null;
+
+  // Full-widget expanded view when a user clicks an NDI/video feed
+  if (focusedFeed) {
+    const streamUrl = getNdiStreamUrl(focusedFeed);
+    const hasFailed = Boolean(failedStreams[focusedFeed.id]);
+
+    return (
+      <div className="relative flex h-full w-full flex-col overflow-hidden rounded-md border border-[#1e2633] bg-[#050608]">
+        <div className="relative flex min-h-0 flex-1 items-center justify-center bg-black">
+          {streamUrl && !hasFailed ? (
+            <img
+              src={streamUrl}
+              alt={focusedFeed.label}
+              onError={() =>
+                setFailedStreams((prev) => ({ ...prev, [focusedFeed.id]: true }))
+              }
+              className="h-full w-full object-contain"
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center p-4 text-center">
+              <Video className="h-10 w-10 text-sky-400/70" />
+              <div className="mt-2 font-mono text-xs text-slate-300">{focusedFeed.label}</div>
+              <div className="mt-1 font-mono text-[11px] text-slate-500">{focusedFeed.url}</div>
+              {streamUrl && hasFailed && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFailedStreams((prev) => ({ ...prev, [focusedFeed.id]: false }))
+                  }
+                  className="mt-3 rounded border border-sky-500/40 bg-sky-500/20 px-3 py-1 font-mono text-xs text-sky-200"
+                >
+                  Reconnect NDI Stream
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="absolute left-2.5 top-2.5 flex items-center gap-2">
+            <span
+              className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                streamUrl && !hasFailed
+                  ? 'bg-red-500/85 text-white'
+                  : 'bg-emerald-500/25 text-emerald-200'
+              }`}
+            >
+              {streamUrl && !hasFailed ? 'NDI · LIVE' : focusedFeed.sourceType.toUpperCase()}
+            </span>
+            <span className="rounded bg-black/70 px-2 py-0.5 text-xs font-semibold text-slate-100">
+              {focusedFeed.label}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setFocusedFeedId(null)}
+            className="absolute right-2.5 top-2.5 flex items-center gap-1 rounded border border-slate-600/60 bg-black/75 px-2.5 py-1 text-xs font-semibold text-slate-100 hover:bg-slate-800"
+          >
+            <Minimize2 className="h-3.5 w-3.5" /> Back to Grid
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col gap-3">
@@ -97,7 +163,9 @@ export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProp
           return (
             <div
               key={feed.id}
-              className="group flex flex-col justify-between overflow-hidden rounded-md border border-[#18202c] bg-[#06080c]"
+              onClick={() => setFocusedFeedId(feed.id)}
+              className="group flex cursor-pointer flex-col justify-between overflow-hidden rounded-md border border-[#18202c] bg-[#06080c] hover:border-sky-500/50"
+              title="Click to expand feed to full widget"
             >
               <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-gradient-to-br from-[#0b1220] to-[#050608]">
                 {streamUrl && !hasFailed ? (
@@ -118,9 +186,10 @@ export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProp
                     {streamUrl && hasFailed && (
                       <button
                         type="button"
-                        onClick={() =>
-                          setFailedStreams((prev) => ({ ...prev, [feed.id]: false }))
-                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFailedStreams((prev) => ({ ...prev, [feed.id]: false }));
+                        }}
                         className="mt-1.5 rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] text-sky-200"
                       >
                         Reconnect NDI
@@ -141,14 +210,22 @@ export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProp
                   {streamUrl && !hasFailed ? 'NDI · LIVE' : `${feed.sourceType} · ${feed.status}`}
                 </span>
 
-                <button
-                  type="button"
-                  onClick={() => void handleRemoveFeed(feed.id)}
-                  className="absolute right-2 top-2 rounded bg-black/60 p-1 text-slate-400 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
-                  title="Remove feed"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
+                <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                  <span className="rounded bg-black/70 p-1 text-slate-200" title="Expand">
+                    <Maximize2 className="h-3 w-3" />
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleRemoveFeed(feed.id);
+                    }}
+                    className="rounded bg-black/70 p-1 text-slate-400 hover:text-red-400"
+                    title="Remove feed"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-center justify-between border-t border-[#161e2b] px-2.5 py-1.5 text-[11px]">

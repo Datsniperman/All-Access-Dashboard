@@ -221,6 +221,11 @@ export class AudioBridge {
     this.sendCommand({ cmd: 'set_rta_smoothing', smoothing });
   }
 
+  resetLeq(): void {
+    this.leqSum = 0;
+    this.leqCount = 0;
+  }
+
   sendMidi(portMatch: string, bytes: number[]): void {
     this.sendCommand({ cmd: 'send_midi', port_match: portMatch, bytes });
     const evt: MidiMessageEvent = {
@@ -250,7 +255,9 @@ export class AudioBridge {
             Math.max(45, rmsDbfs + (r.calibrationOffsetDb || 94)).toFixed(1),
           );
           const splSlowDba = Number((splFastDba - 1.2).toFixed(1));
+          const splImpulseDba = Number((splFastDba + 1.5).toFixed(1));
           const splDbc = Number((splFastDba + 2.4).toFixed(1));
+          const splDbz = Number((splFastDba + 3.1).toFixed(1));
           if (idx === 0) {
             this.leqSum += Math.pow(10, splFastDba / 10);
             this.leqCount += 1;
@@ -267,8 +274,10 @@ export class AudioBridge {
             peakDbfs,
             splDba: splFastDba,
             splDbc,
+            splDbz,
             splFastDba,
             splSlowDba,
+            splImpulseDba,
             leqDba,
             clipping: peakDbfs > -0.5,
           };

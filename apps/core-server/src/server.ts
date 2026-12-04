@@ -81,7 +81,13 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   const settingsStore = new SettingsStore(coreDb.db);
   const pcoService = new PcoService(coreDb.db);
   const proPresenter = new ProPresenterClient();
-  const showControl = new ShowControlHub();
+  const showControl = new ShowControlHub(() => {
+    broadcast({
+      type: 'show.state',
+      ts: Date.now(),
+      payload: { ...showControl.getState(), pcoLive: pcoService.getLiveStatus() },
+    });
+  });
   const oscEngine = new OscEngine();
   const telemetryHub = new TelemetryHub(coreDb.db);
   const analytics = new AnalyticsReporting(coreDb.db);
@@ -164,6 +170,7 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     midiPorts: audioBridge.getMidiPorts(),
     recentMidiEvents: audioBridge.getRecentMidiEvents(),
     proPresenter: proPresenter.getState(),
+    pcoLive: pcoService.getLiveStatus(),
     ...showControl.getState(),
     automationRules: ruleEngine.listRules(),
     integrationConfigs: settingsStore.listIntegrations(),
@@ -249,6 +256,13 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
                   : 'sync_item';
             void pcoService
               .pushLiveTransition(roomId, dir, active.pcoItemId, items, pcoCfg)
+              .then(() => {
+                broadcast({
+                  type: 'show.state',
+                  ts: Date.now(),
+                  payload: { pcoLive: pcoService.getLiveStatus() },
+                });
+              })
               .catch(() => {});
           }
         }
@@ -369,6 +383,8 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
           );
         } else if (msg.payload.action === 'stop_capture') {
           audioBridge.stopCapture();
+        } else if (msg.payload.action === 'reset_leq') {
+          audioBridge.resetLeq();
         } else if (msg.payload.action === 'set_rta_smoothing') {
           audioBridge.setRtaSmoothing(msg.payload.smoothing);
         }
@@ -399,6 +415,15 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
           if (p.action === 'set_scene' && p.sceneName) showControl.setObsScene(p.sceneName);
           if (p.action === 'toggle_stream') showControl.toggleObsStream();
           if (p.action === 'toggle_record') showControl.toggleObsRecord();
+          if (p.action === 'sync') {
+            const obsRec = settingsStore.listIntegrations().find((c) => c.provider === 'obs');
+            const cfg = obsRec?.config ?? {};
+            showControl.syncObsNow(
+              String(cfg.host ?? '127.0.0.1'),
+              Number(cfg.port ?? 4455),
+              String(cfg.password ?? ''),
+            );
+          }
           broadcast({ type: 'show.state', ts: Date.now(), payload: showControl.getState() });
         } else if (p.target === 'vmix') {
           await showControl.triggerVmix(p.action, p.input ?? 1);
@@ -574,6 +599,33 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       }
     },
   );
+
+  // Two-Way PCO Live Control & Sync endpoints
+  app.post<{ Body: { roomId?: string } }>('/api/pco/live/take-control', async (request) => {
+    const roomId = request.body.roomId ?? 'main-auditorium';
+    const pcoLive = await pcoService.takeLiveControl(roomId, getSavedPcoCfg());
+    broadcast({ type: 'show.state', ts: Date.now(), payload: { pcoLive } });
+    return pcoLive;
+  });
+
+  app.post<{ Body: { roomId?: string } }>('/api/pco/live/sync', async (request) => {
+    const roomId = request.body.roomId ?? 'main-auditorium';
+    const pcoLive = await pcoService.fetchLiveState(roomId, getSavedPcoCfg());
+    broadcast({ type: 'show.state', ts: Date.now(), payload: { pcoLive } });
+    return pcoLive;
+  });
+
+  app.post('/api/show-control/obs/sync', async () => {
+    const obsRec = settingsStore.listIntegrations().find((c) => c.provider === 'obs');
+    const cfg = obsRec?.config ?? {};
+    const obs = showControl.syncObsNow(
+      String(cfg.host ?? '127.0.0.1'),
+      Number(cfg.port ?? 4455),
+      String(cfg.password ?? ''),
+    );
+    broadcast({ type: 'show.state', ts: Date.now(), payload: { obs } });
+    return obs;
+  });
 
   // NDI Auto-Discovery & Live MJPEG Video Stream endpoints
   app.get('/api/ndi/sources', async () => ndiDiscovery.getSources());
@@ -1084,7 +1136,8 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
         for (const room of timerEngine.getRooms()) {
           void pcoService.fetchLiveState(room.id, cfg).then((live) => {
-            if (!live?.currentPcoItemId) return;
+            broadcast({ type: 'show.state', ts: Date.now(), payload: { pcoLive: live } });
+            if (!live.currentPcoItemId) return;
             const items = timerEngine.getServiceItems(room.id);
             const matched = items.find((i) => i.pcoItemId === live.currentPcoItemId);
             const timer = timerEngine.getTimerState(room.id);

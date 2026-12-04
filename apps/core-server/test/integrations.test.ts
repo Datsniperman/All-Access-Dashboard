@@ -183,10 +183,13 @@ test('PcoService pushes Live next/prev and toggle_control updates to PCO Service
     const method = init?.method ?? 'GET';
     calls.push(`${method} ${url}`);
 
-    if (url.includes('/live?include=current_item_time')) {
+    if (url.endsWith('/services/v2/me')) {
+      return new Response(JSON.stringify({ data: { id: 'person-7' } }), { status: 200 });
+    }
+    if (url.includes('/live?include=controller,current_item_time')) {
       return new Response(
         JSON.stringify({
-          data: { id: 'live-99', relationships: { current_item_time: { data: null } } },
+          data: [{ id: 'live-99', relationships: { current_item_time: { data: null }, controller: { data: null } } }],
           included: [],
         }),
         { status: 200 },

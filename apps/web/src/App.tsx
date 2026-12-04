@@ -69,6 +69,7 @@ export function App() {
     toggleAudioSimulation,
     startAudioCapture,
     stopAudioCapture,
+    resetAudioLeq,
     setRtaSmoothing,
     sendShowCommand,
   } = useDashboardState();
@@ -358,6 +359,8 @@ export function App() {
           onToggleAudioSimulation={toggleAudioSimulation}
           onStartAudioCapture={startAudioCapture}
           onStopAudioCapture={stopAudioCapture}
+          onResetLeq={resetAudioLeq}
+          onSaveAudioRoute={setAudioRoute}
           onChangeRtaSmoothing={setRtaSmoothing}
           onShowCommand={sendShowCommand}
         />

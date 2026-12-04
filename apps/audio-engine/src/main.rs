@@ -51,8 +51,10 @@ struct ChannelMeterOut {
     peak_dbfs: f64,
     spl_dba: f64,
     spl_dbc: f64,
+    spl_dbz: f64,
     spl_fast_dba: f64,
     spl_slow_dba: f64,
+    spl_impulse_dba: f64,
     leq_dba: f64,
     clipping: bool,
 }
@@ -217,9 +219,10 @@ fn start_wasapi_capture(
                 } else {
                     (mean_sq, mean_sq)
                 };
-                let (fast_dba, slow_dba, leq_dba) =
+                let (fast_dba, slow_dba, impulse_dba, leq_dba) =
                     spl.push_block(power_a, (count as f64) / (sample_rate as f64), 94.0);
                 let spl_dbc = 10.0 * power_c.log10() + 94.0;
+                let spl_dbz = 10.0 * mean_sq.log10() + 94.0;
 
                 emit_event(&SidecarEvent::Meters {
                     frame: MetersFrameOut {
@@ -235,8 +238,10 @@ fn start_wasapi_capture(
                             peak_dbfs: (peak_dbfs * 10.0).round() / 10.0,
                             spl_dba: (fast_dba * 10.0).round() / 10.0,
                             spl_dbc: (spl_dbc * 10.0).round() / 10.0,
+                            spl_dbz: (spl_dbz * 10.0).round() / 10.0,
                             spl_fast_dba: (fast_dba * 10.0).round() / 10.0,
                             spl_slow_dba: (slow_dba * 10.0).round() / 10.0,
+                            spl_impulse_dba: (impulse_dba * 10.0).round() / 10.0,
                             leq_dba: (leq_dba * 10.0).round() / 10.0,
                             clipping: peak >= 0.98,
                         }],

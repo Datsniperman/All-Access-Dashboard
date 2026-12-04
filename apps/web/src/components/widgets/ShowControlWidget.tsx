@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Radio, Sliders, Tv, Zap } from 'lucide-react';
+import { Radio, RefreshCw, Sliders, Tv, Zap } from 'lucide-react';
 import type {
   AutomationRule,
   CompanionState,
@@ -17,6 +17,7 @@ interface ShowControlWidgetProps {
   onObsScene: (scene: string) => void;
   onObsToggleStream: () => void;
   onObsToggleRecord: () => void;
+  onObsSync: () => void;
   onVmixCut: (input: number) => void;
   onQsysControl: (name: string, value: number) => void;
   onCompanionPress: (page: number, row: number, col: number) => void;
@@ -31,11 +32,19 @@ export function ShowControlWidget({
   onObsScene,
   onObsToggleStream,
   onObsToggleRecord,
+  onObsSync,
   onVmixCut,
   onQsysControl,
   onCompanionPress,
 }: ShowControlWidgetProps) {
   const [tab, setTab] = useState<'switcher' | 'qsys' | 'companion' | 'rules'>('switcher');
+  const [syncingObs, setSyncingObs] = useState(false);
+
+  const handleSyncObs = () => {
+    setSyncingObs(true);
+    onObsSync();
+    setTimeout(() => setSyncingObs(false), 700);
+  };
 
   return (
     <div className="flex h-full flex-col gap-2">
@@ -82,11 +91,31 @@ export function ShowControlWidget({
         {tab === 'switcher' && (
           <div className="flex flex-col gap-2.5">
             <div className="rounded border border-[#18202c] bg-[#080b10] p-2.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-slate-200">
-                  OBS Studio ({obs.connected ? 'WS Live' : 'Standby'})
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-200">
+                    OBS Studio
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold ${
+                      obs.connected
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-slate-700/40 text-slate-400'
+                    }`}
+                  >
+                    {obs.connected ? `LIVE · ${obs.fps} FPS` : 'STANDBY'}
+                  </span>
+                </div>
+
                 <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                  <button
+                    type="button"
+                    onClick={handleSyncObs}
+                    className="flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-sky-200 hover:bg-sky-500/25"
+                    title="Sync scenes, stream & record state from OBS WebSocket"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${syncingObs ? 'animate-spin' : ''}`} /> Sync OBS
+                  </button>
                   <button
                     type="button"
                     onClick={onObsToggleStream}
@@ -158,7 +187,7 @@ export function ShowControlWidget({
 
         {tab === 'qsys' && (
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+            <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
               <span>{qsys.designName}</span>
               <span>{qsys.mode.toUpperCase()}</span>
             </div>
@@ -233,7 +262,7 @@ export function ShowControlWidget({
                 <div className="min-w-0">
                   <div className="truncate font-semibold text-slate-200">{r.name}</div>
                   <div className="font-mono text-[10px] text-slate-400">
-                    IF {r.triggerType} == "{r.triggerMatch}" → {r.actionType}
+                    IF {r.triggerType} == &quot;{r.triggerMatch}&quot; → {r.actionType}
                   </div>
                 </div>
                 <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">

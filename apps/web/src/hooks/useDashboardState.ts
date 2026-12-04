@@ -244,6 +244,11 @@ export function useDashboardState() {
     [sendWs],
   );
 
+  const resetAudioLeq = useCallback(
+    () => sendWs({ type: 'audio.command', payload: { action: 'reset_leq' } }),
+    [sendWs],
+  );
+
   const setRtaSmoothing = useCallback(
     (smoothing: RtaSmoothing) =>
       sendWs({ type: 'audio.command', payload: { action: 'set_rta_smoothing', smoothing } }),
@@ -294,6 +299,7 @@ export function useDashboardState() {
     toggleAudioSimulation,
     startAudioCapture,
     stopAudioCapture,
+    resetAudioLeq,
     setRtaSmoothing,
     sendShowCommand,
   };

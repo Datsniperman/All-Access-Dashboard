@@ -64,6 +64,9 @@ export class ShowControlHub {
 
   private obsWs: WebSocket | null = null;
   private obsReqCounter = 1;
+  private obsConnParams = { host: '127.0.0.1', port: 4455, password: '' };
+
+  constructor(private readonly onStateChange?: () => void) {}
 
   getState() {
     return {
@@ -77,6 +80,7 @@ export class ShowControlHub {
   // ---------------- OBS Studio (obs-websocket v5) ----------------
 
   connectObs(host = '127.0.0.1', port = 4455, password = ''): void {
+    this.obsConnParams = { host, port, password };
     try {
       this.obsWs?.close();
       const ws = new WebSocket(`ws://${host}:${port}`);
@@ -89,7 +93,6 @@ export class ShowControlHub {
             d: Record<string, unknown>;
           };
           if (msg.op === 0) {
-            // Hello -> Identify
             let authentication: string | undefined;
             const auth = msg.d.authentication as { challenge: string; salt: string } | undefined;
             if (auth && password) {
@@ -108,11 +111,20 @@ export class ShowControlHub {
             this.sendObsRequest('GetSceneList');
             this.sendObsRequest('GetStreamStatus');
             this.sendObsRequest('GetRecordStatus');
+            this.sendObsRequest('GetStats');
+            this.onStateChange?.();
           } else if (msg.op === 5) {
             const eventType = msg.d.eventType as string | undefined;
             const eventData = (msg.d.eventData ?? {}) as Record<string, unknown>;
             if (eventType === 'CurrentProgramSceneChanged' && typeof eventData.sceneName === 'string') {
               this.obsState = { ...this.obsState, programScene: eventData.sceneName };
+              this.onStateChange?.();
+            } else if (eventType === 'StreamStateChanged') {
+              this.obsState = { ...this.obsState, streaming: Boolean(eventData.outputActive) };
+              this.onStateChange?.();
+            } else if (eventType === 'RecordStateChanged') {
+              this.obsState = { ...this.obsState, recording: Boolean(eventData.outputActive) };
+              this.onStateChange?.();
             }
           } else if (msg.op === 7) {
             const reqType = msg.d.requestType as string | undefined;
@@ -127,10 +139,20 @@ export class ShowControlHub {
                 programScene:
                   (resp.currentProgramSceneName as string | undefined) ?? this.obsState.programScene,
               };
+              this.onStateChange?.();
             } else if (reqType === 'GetStreamStatus') {
               this.obsState = { ...this.obsState, streaming: Boolean(resp.outputActive) };
+              this.onStateChange?.();
             } else if (reqType === 'GetRecordStatus') {
               this.obsState = { ...this.obsState, recording: Boolean(resp.outputActive) };
+              this.onStateChange?.();
+            } else if (reqType === 'GetStats') {
+              this.obsState = {
+                ...this.obsState,
+                fps: Number((Number(resp.activeFps ?? this.obsState.fps)).toFixed(2)),
+                droppedFrames: Number(resp.renderSkippedFrames ?? this.obsState.droppedFrames),
+              };
+              this.onStateChange?.();
             }
           }
         } catch {
@@ -140,13 +162,35 @@ export class ShowControlHub {
 
       ws.on('error', () => {
         this.obsState = { ...this.obsState, connected: false };
+        this.onStateChange?.();
       });
       ws.on('close', () => {
         this.obsState = { ...this.obsState, connected: false };
+        this.onStateChange?.();
       });
     } catch {
       this.obsState = { ...this.obsState, connected: false };
+      this.onStateChange?.();
     }
+  }
+
+  syncObsNow(host?: string, port?: number, password?: string): ObsState {
+    const targetHost = host ?? this.obsConnParams.host;
+    const targetPort = port ?? this.obsConnParams.port;
+    const targetPass = password ?? this.obsConnParams.password;
+    if (
+      this.obsWs?.readyState === WebSocket.OPEN &&
+      targetHost === this.obsConnParams.host &&
+      targetPort === this.obsConnParams.port
+    ) {
+      this.sendObsRequest('GetSceneList');
+      this.sendObsRequest('GetStreamStatus');
+      this.sendObsRequest('GetRecordStatus');
+      this.sendObsRequest('GetStats');
+    } else {
+      this.connectObs(targetHost, targetPort, targetPass);
+    }
+    return this.obsState;
   }
 
   setObsScene(sceneName: string): ObsState {

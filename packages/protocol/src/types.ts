@@ -139,8 +139,10 @@ export interface AudioChannelMeter {
   peakDbfs: number;
   splDba: number;
   splDbc: number;
+  splDbz: number;
   splFastDba: number;
   splSlowDba: number;
+  splImpulseDba: number;
   leqDba: number;
   clipping: boolean;
 }
@@ -360,6 +362,16 @@ export interface PcoPlanSummary {
   seriesTitle: string | null;
 }
 
+export interface PcoLiveStatus {
+  connected: boolean;
+  liveId: string | null;
+  hasControl: boolean;
+  controllerName: string | null;
+  currentPcoItemId: string | null;
+  lastError: string | null;
+  lastSyncedAtMs: number | null;
+}
+
 export interface NdiDiscoveredSource {
   id: string;
   name: string;
@@ -513,6 +525,7 @@ export interface SystemSnapshot {
   midiPorts: MidiPortInfo[];
   recentMidiEvents: MidiMessageEvent[];
   proPresenter: ProPresenterState;
+  pcoLive: PcoLiveStatus;
   obs: ObsState;
   vmix: VmixState;
   qsys: QsysState;
@@ -560,13 +573,14 @@ export type WsClientMessage =
         | { action: 'toggle_simulation'; enabled: boolean }
         | { action: 'start_capture'; deviceId: string; sampleRate: number; bufferSize: number }
         | { action: 'stop_capture' }
+        | { action: 'reset_leq' }
         | { action: 'set_rta_smoothing'; smoothing: RtaSmoothing };
     }
   | {
       type: 'show.command';
       payload:
         | { target: 'propresenter'; action: 'next' | 'prev' | 'trigger_cue' | 'toggle_autotrack'; roomId?: string; cueName?: string; enabled?: boolean }
-        | { target: 'obs'; action: 'set_scene' | 'toggle_stream' | 'toggle_record'; sceneName?: string }
+        | { target: 'obs'; action: 'set_scene' | 'toggle_stream' | 'toggle_record' | 'sync'; sceneName?: string }
         | { target: 'vmix'; action: 'cut' | 'preview'; input?: number }
         | { target: 'qsys'; action: 'set_control'; name: string; value: number }
         | { target: 'companion'; action: 'press'; page: number; row: number; col: number }
@@ -583,7 +597,7 @@ export type WsServerMessage =
   | { type: 'audio.meters'; ts: number; payload: AudioMetersFrame }
   | { type: 'audio.rta'; ts: number; payload: RtaSpectrumFrame }
   | { type: 'midi.event'; ts: number; payload: MidiMessageEvent }
-  | { type: 'show.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'proPresenter' | 'obs' | 'vmix' | 'qsys' | 'companion' | 'automationRules'>> }
+  | { type: 'show.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'proPresenter' | 'pcoLive' | 'obs' | 'vmix' | 'qsys' | 'companion' | 'automationRules'>> }
   | { type: 'telemetry.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'rfChannels' | 'smaart' | 'stageGear' | 'ndiSources' | 'videoFeeds' | 'broadcastMetrics' | 'commsTranscript' | 'plugins'>> }
   | { type: 'settings.updated'; ts: number; payload: { setupCompleted: boolean; integrationConfigs: IntegrationConfigRecord[]; rooms?: Room[] } }
   | { type: 'system.health'; ts: number; payload: SystemHealth }
