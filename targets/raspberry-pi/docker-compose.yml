@@ -1,0 +1,16 @@
+services:
+  all-access-core:
+    build:
+      context: ../..
+      dockerfile: targets/raspberry-pi/Dockerfile
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - all_access_data:/data
+    environment:
+      - PORT=4740
+      - HOST=0.0.0.0
+      - ALL_ACCESS_DB_PATH=/data/all-access.db
+
+volumes:
+  all_access_data:

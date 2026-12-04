@@ -1,0 +1,21 @@
+[package]
+name = "all-access-audio"
+version = "0.2.0"
+edition = "2021"
+description = "Windows-first isolated native ASIO/WASAPI audio, DSP (SPL/RTA), and MIDI sidecar"
+
+[[bin]]
+name = "all-access-audio"
+path = "src/main.rs"
+
+[dependencies]
+cpal = "0.15"
+midir = "0.10"
+rtrb = "0.3"
+rustfft = "6.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows = { version = "0.58", features = ["Win32_System_Com", "Win32_Foundation"] }

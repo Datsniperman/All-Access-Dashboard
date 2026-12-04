@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "All Access Dashboard",
+  "version": "0.2.0",
+  "identifier": "com.allaccess.dashboard",
+  "build": {
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "All Access — Live Production & Show Control",
+        "width": 1440,
+        "height": 900,
+        "backgroundColor": "#050608"
+      }
+    ]
+  }
+}

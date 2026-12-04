@@ -1,0 +1,10 @@
+{
+  "id": "example-tally-banner",
+  "name": "Tally & Confidence Banner",
+  "version": "1.0.0",
+  "author": "All Access Community",
+  "description": "Broadcast-ready stage tally banner widget running in sandboxed VM.",
+  "entry": "index.js",
+  "permissions": ["telemetry.read"],
+  "widgetTitle": "Tally Banner (Plugin)"
+}

@@ -1,0 +1,51 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #050608;
+    color: #f1f5f9;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Show-ready dark customization for react-grid-layout */
+.react-grid-item.react-grid-placeholder {
+  background: rgba(56, 189, 248, 0.14) !important;
+  border: 1px dashed rgba(56, 189, 248, 0.7) !important;
+  border-radius: 0.5rem;
+  opacity: 1 !important;
+}
+
+.react-resizable-handle {
+  filter: invert(0.7);
+  opacity: 0.45;
+  transition: opacity 0.15s ease;
+}
+
+.react-grid-item:hover .react-resizable-handle {
+  opacity: 0.95;
+}
+
+/* Custom slim dark scrollbars for backstage / FOH displays */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #050608;
+}
+::-webkit-scrollbar-thumb {
+  background: #1e2633;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}

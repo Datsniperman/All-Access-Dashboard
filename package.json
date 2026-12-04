@@ -1,0 +1,19 @@
+{
+  "name": "all-access-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windows-First Live Production & Show-Control Ecosystem",
+  "workspaces": [
+    "packages/*",
+    "apps/core-server",
+    "apps/web"
+  ],
+  "scripts": {
+    "build": "npm run build -w @all-access/protocol && npm run build -w @all-access/core-server && npm run build -w @all-access/web",
+    "dev:server": "npm run dev -w @all-access/core-server",
+    "dev:web": "npm run dev -w @all-access/web",
+    "test": "npm test -w @all-access/protocol && npm test -w @all-access/core-server",
+    "cargo:check": "cargo check --workspace",
+    "cargo:test": "cargo test --workspace"
+  }
+}
