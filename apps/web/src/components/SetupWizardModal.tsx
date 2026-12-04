@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import type { AudioRouteConfig, SystemSnapshot } from '@all-access/protocol';
+import { ArrowLeft, ArrowRight, Building2, Check, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import type { AudioRouteConfig, OrganizationScale, SystemSnapshot } from '@all-access/protocol';
 import { INTEGRATION_GUIDES } from '../data/setupGuides';
 import { IntegrationConfigCard } from './IntegrationConfigCard';
 
@@ -12,11 +12,37 @@ interface SetupWizardModalProps {
 }
 
 const STEPS = [
-  '1. Role & Displays',
+  '1. Venue & Displays',
   '2. Rooms & Campuses',
   '3. Audio & SPL',
   '4. Show Control',
   '5. Audio, RF & Stream',
+];
+
+const SCALE_TIERS: Array<{
+  tier: OrganizationScale;
+  title: string;
+  range: string;
+  desc: string;
+}> = [
+  {
+    tier: 'small',
+    title: 'Portable / Small Booth',
+    range: '50 – 300 attendees',
+    desc: 'Single booth laptop: giant countdown, manual cues, audio meter & OBS/stage alert.',
+  },
+  {
+    tier: 'medium',
+    title: 'Sanctuary & FOH Team',
+    range: '300 – 2,500 attendees',
+    desc: 'Separate FOH Audio, Lighting/Video & PCO/ProPresenter station presets.',
+  },
+  {
+    tier: 'mega',
+    title: 'Multi-Campus Broadcast',
+    range: '2,500 – 50,000+ attendees',
+    desc: 'Master TD view, multi-room drift matrix, RF telemetry, NDI/Resi & Broadcast metrics.',
+  },
 ];
 
 export function SetupWizardModal({
@@ -26,12 +52,33 @@ export function SetupWizardModal({
   onClose,
 }: SetupWizardModalProps) {
   const [step, setStep] = useState(0);
+  const [orgName, setOrgName] = useState(snapshot.orgSettings.organizationName);
+  const [scaleTier, setScaleTier] = useState<OrganizationScale>(snapshot.orgSettings.scaleTier);
+  const [savingOrg, setSavingOrg] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomCampus, setNewRoomCampus] = useState('Main Campus');
   const [newRoomColor, setNewRoomColor] = useState('#38bdf8');
   const [finishing, setFinishing] = useState(false);
 
   const cfgByProvider = new Map(snapshot.integrationConfigs.map((c) => [c.provider, c]));
+
+  const saveOrgProfile = async (nextScale: OrganizationScale, applyRecommendedPreset: boolean) => {
+    setScaleTier(nextScale);
+    setSavingOrg(true);
+    try {
+      await fetch('/api/org', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          organizationName: orgName.trim() || 'Production Venue',
+          scaleTier: nextScale,
+          applyRecommendedPreset,
+        }),
+      });
+    } finally {
+      setSavingOrg(false);
+    }
+  };
 
   const handleAddRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,12 +162,73 @@ export function SetupWizardModal({
         <div className="flex-1 space-y-4 overflow-auto p-5">
           {step === 0 && (
             <div className="space-y-4">
+              {/* Organization & Scale Selector */}
+              <div className="space-y-2.5 rounded-lg border border-[#18202c] bg-[#080b10] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="h-4 w-4 text-sky-400" />
+                    <h3 className="text-sm font-semibold text-slate-100">
+                      Organization Name & Production Scale
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingOrg}
+                    onClick={() => void saveOrgProfile(scaleTier, false)}
+                    className="rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    {savingOrg ? 'Saving...' : 'Save Name'}
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  value={orgName}
+                  onChange={(e) => setOrgName(e.target.value)}
+                  onBlur={() => void saveOrgProfile(scaleTier, false)}
+                  placeholder="Church / Venue Name (e.g. Grace Fellowship Main)"
+                  className="w-full rounded border border-[#232d3d] bg-[#0b0e14] px-3 py-1.5 text-xs text-slate-100"
+                />
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {SCALE_TIERS.map((item) => {
+                    const selected = scaleTier === item.tier;
+                    return (
+                      <button
+                        key={item.tier}
+                        type="button"
+                        onClick={() => void saveOrgProfile(item.tier, true)}
+                        className={`flex flex-col items-start rounded-lg border p-2.5 text-left transition-colors ${
+                          selected
+                            ? 'border-emerald-500/60 bg-emerald-500/10'
+                            : 'border-[#1e2633] bg-[#0b0e14] hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="text-xs font-bold text-slate-100">{item.title}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold ${
+                              selected
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {item.range}
+                          </span>
+                        </div>
+                        <span className="mt-1 text-[11px] text-slate-400">{item.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div>
                 <h3 className="text-sm font-semibold text-slate-100">
                   Choose Your Primary Station Preset
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Pick the role for this screen. Secondary monitors on your LAN can open any of the URLs below and switch presets independently.
+                  Selecting a scale above auto-picks a starter preset, or customize any role below. Secondary LAN monitors can pick their own preset independently.
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

@@ -34,7 +34,7 @@ test('PresetStore enforces lock before layout save and allows duplicate/create',
   try {
     const store = new PresetStore(coreDb.db);
     const presets = store.listPresets();
-    assert.equal(presets.length, 4);
+    assert.equal(presets.length, 5);
 
     store.toggleLock('preset-foh-audio', true);
     assert.throws(() => {
@@ -67,13 +67,13 @@ test('CoreServer boots on ephemeral port and serves /api/health and /api/snapsho
     const healthRes = await fetch(`${address}/api/health`);
     assert.equal(healthRes.status, 200);
     const health = (await healthRes.json()) as { serverVersion: string };
-    assert.equal(health.serverVersion, '0.2.0');
+    assert.equal(health.serverVersion, '1.0.0');
 
     const snapRes = await fetch(`${address}/api/snapshot`);
     assert.equal(snapRes.status, 200);
     const snap = (await snapRes.json()) as { rooms: unknown[]; presets: unknown[] };
     assert.equal(snap.rooms.length, 3);
-    assert.equal(snap.presets.length, 4);
+    assert.equal(snap.presets.length, 5);
   } finally {
     await server.stop();
   }

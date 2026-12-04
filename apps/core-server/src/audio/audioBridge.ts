@@ -140,6 +140,11 @@ export class AudioBridge {
     return this.getRoutes();
   }
 
+  deleteRoute(routeId: string): AudioRouteConfig[] {
+    this.db.prepare('DELETE FROM audio_routes WHERE id = ?').run(routeId);
+    return this.getRoutes();
+  }
+
   start(): void {
     const exePath = this.resolveSidecarBinary();
     if (!exePath) {

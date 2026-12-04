@@ -261,4 +261,93 @@ export class TimerEngine {
       )
       .run(t);
   }
+
+  upsertServiceItem(
+    roomId: string,
+    input: Partial<ServiceItem> & { title: string; plannedDurationSec: number },
+  ): ServiceItem[] {
+    const existingItems = this.getServiceItems(roomId);
+    const id = input.id?.trim() || `${roomId}-item-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const existing = existingItems.find((i) => i.id === id);
+
+    const record: ServiceItem = {
+      id,
+      roomId,
+      sortOrder: input.sortOrder ?? existing?.sortOrder ?? existingItems.length,
+      title: input.title.trim(),
+      itemType: input.itemType ?? existing?.itemType ?? 'element',
+      plannedDurationSec: Math.max(5, Math.round(input.plannedDurationSec)),
+      actualDurationSec: existing?.actualDurationSec ?? null,
+      songKey: input.songKey !== undefined ? input.songKey : (existing?.songKey ?? null),
+      bpm: input.bpm !== undefined ? input.bpm : (existing?.bpm ?? null),
+      arrangement: input.arrangement !== undefined ? input.arrangement : (existing?.arrangement ?? null),
+      notes: input.notes !== undefined ? input.notes : (existing?.notes ?? null),
+      pcoItemId: existing?.pcoItemId ?? null,
+      propresenterCue:
+        input.propresenterCue !== undefined ? input.propresenterCue : (existing?.propresenterCue ?? input.title.trim()),
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO service_items (
+          id, room_id, sort_order, title, item_type, planned_duration_sec,
+          actual_duration_sec, song_key, bpm, arrangement, notes, pco_item_id, propresenter_cue
+        ) VALUES (
+          @id, @roomId, @sortOrder, @title, @itemType, @plannedDurationSec,
+          @actualDurationSec, @songKey, @bpm, @arrangement, @notes, @pcoItemId, @propresenterCue
+        )
+        ON CONFLICT(id) DO UPDATE SET
+          sort_order = excluded.sort_order,
+          title = excluded.title,
+          item_type = excluded.item_type,
+          planned_duration_sec = excluded.planned_duration_sec,
+          song_key = excluded.song_key,
+          bpm = excluded.bpm,
+          arrangement = excluded.arrangement,
+          notes = excluded.notes,
+          propresenter_cue = excluded.propresenter_cue`,
+      )
+      .run(record);
+
+    const timer = this.getTimerState(roomId);
+    if (timer && (!timer.activeItemId || timer.activeItemId === record.id)) {
+      timer.activeItemId = record.id;
+      timer.plannedDurationMs = record.plannedDurationSec * 1000;
+      timer.updatedAtMs = Date.now();
+      this.saveTimerState(timer);
+    }
+
+    return this.getServiceItems(roomId);
+  }
+
+  deleteServiceItem(roomId: string, itemId: string): ServiceItem[] {
+    this.db.prepare('DELETE FROM service_items WHERE room_id = ? AND id = ?').run(roomId, itemId);
+    const remaining = this.getServiceItems(roomId);
+    remaining.forEach((item, idx) => {
+      this.db.prepare('UPDATE service_items SET sort_order = ? WHERE id = ?').run(idx, item.id);
+    });
+    const timer = this.getTimerState(roomId);
+    if (timer && timer.activeItemId === itemId) {
+      const nextActive = remaining[0] ?? null;
+      timer.activeItemId = nextActive?.id ?? null;
+      timer.plannedDurationMs = nextActive ? nextActive.plannedDurationSec * 1000 : 0;
+      timer.accumulatedMs = 0;
+      timer.startedAtMs = null;
+      timer.status = 'idle';
+      timer.updatedAtMs = Date.now();
+      this.saveTimerState(timer);
+    }
+    return this.getServiceItems(roomId);
+  }
+
+  reorderServiceItems(roomId: string, orderedIds: string[]): ServiceItem[] {
+    const stmt = this.db.prepare(
+      'UPDATE service_items SET sort_order = ? WHERE room_id = ? AND id = ?',
+    );
+    const tx = this.db.transaction(() => {
+      orderedIds.forEach((id, idx) => stmt.run(idx, roomId, id));
+    });
+    tx();
+    return this.getServiceItems(roomId);
+  }
 }

@@ -45,6 +45,8 @@ interface DashboardGridProps {
   onSaveAudioRoute: (route: AudioRouteConfig) => void;
   onChangeRtaSmoothing: (smoothing: RtaSmoothing) => void;
   onShowCommand: (payload: Extract<WsClientMessage, { type: 'show.command' }>['payload']) => void;
+  onOpenStageMessage?: (roomId: string) => void;
+  onClearStageMessage?: (roomId: string) => void;
 }
 
 export function DashboardGrid({
@@ -63,6 +65,8 @@ export function DashboardGrid({
   onSaveAudioRoute,
   onChangeRtaSmoothing,
   onShowCommand,
+  onOpenStageMessage,
+  onClearStageMessage,
 }: DashboardGridProps) {
   const layoutItems = useMemo<Layout[]>(
     () =>
@@ -146,7 +150,12 @@ export function DashboardGrid({
                   timer={timer}
                   items={items}
                   nowMs={nowMs}
+                  stageMessage={snapshot.stageMessagesByRoom[effectiveRoomId] ?? null}
                   onCommand={onTimerCommand}
+                  onOpenStageMessage={
+                    onOpenStageMessage ? () => onOpenStageMessage(effectiveRoomId) : undefined
+                  }
+                  onClearStageMessage={onClearStageMessage}
                 />
               )}
               {widget.widgetType === 'over-under' && (
@@ -186,6 +195,7 @@ export function DashboardGrid({
                   onToggleSimulation={onToggleAudioSimulation}
                   onStartCapture={onStartAudioCapture}
                   onStopCapture={onStopAudioCapture}
+                  onSaveRoute={onSaveAudioRoute}
                 />
               )}
               {widget.widgetType === 'spl-meter' && (
@@ -268,6 +278,7 @@ export function DashboardGrid({
               )}
               {widget.widgetType === 'stage-gear' && (
                 <StageGearWidget
+                  roomId={effectiveRoomId}
                   assignments={snapshot.stageGear}
                   rfChannels={snapshot.rfChannels}
                 />

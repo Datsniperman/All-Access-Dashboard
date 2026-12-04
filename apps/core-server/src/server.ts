@@ -15,7 +15,12 @@ import {
   type DashboardPreset,
   type IntegrationConfigRecord,
   type NdiDiscoveredSource,
+  type OperatorRole,
+  type OrganizationSettings,
+  type ProductionAlert,
+  type ServiceItem,
   type StageGearAssignment,
+  type StageMessage,
   type SystemHealth,
   type SystemSnapshot,
   type TimerAction,
@@ -26,6 +31,7 @@ import { openDatabase, type CoreDatabase } from './db/database.js';
 import { TimerEngine } from './state/timerEngine.js';
 import { PresetStore } from './state/presetStore.js';
 import { SettingsStore } from './state/settingsStore.js';
+import { AuthStore } from './state/authStore.js';
 import { AudioBridge } from './audio/audioBridge.js';
 import { PcoService, type PcoSyncConfig } from './integrations/pcoService.js';
 import { NdiDiscovery } from './integrations/ndiDiscovery.js';
@@ -79,6 +85,8 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   const timerEngine = new TimerEngine(coreDb.db);
   const presetStore = new PresetStore(coreDb.db);
   const settingsStore = new SettingsStore(coreDb.db);
+  const authStore = new AuthStore(coreDb.db);
+  const stageMessagesByRoom = new Map<string, StageMessage | null>();
   const pcoService = new PcoService(coreDb.db);
   const proPresenter = new ProPresenterClient();
   const showControl = new ShowControlHub(() => {
@@ -124,7 +132,7 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   };
 
   const buildHealth = (): SystemHealth => ({
-    serverVersion: '0.2.0',
+    serverVersion: '1.0.0',
     platform: `${process.platform}-${process.arch}`,
     uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
     port: options.port,
@@ -134,6 +142,62 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     serverTimeMs: Date.now(),
     telemetryLoggingActive: true,
   });
+
+  const buildAlerts = (): ProductionAlert[] => {
+    const out: ProductionAlert[] = [];
+    const now = Date.now();
+    const timers = timerEngine.getAllTimersByRoom();
+    for (const room of timerEngine.getRooms()) {
+      const t = timers[room.id];
+      if (t) {
+        const m = computeTimerMetrics(t, now);
+        if (m.alertLevel === 'overtime') {
+          out.push({
+            id: `alert-ot-${room.id}`,
+            severity: 'crit',
+            source: room.name,
+            message: `${room.name} timer is OVERTIME`,
+            ts: now,
+          });
+        }
+      }
+    }
+    const tele = telemetryHub.getSnapshotPart('main-auditorium');
+    for (const rf of tele.rfChannels) {
+      if (rf.online && rf.batteryBars <= 2) {
+        out.push({
+          id: `alert-rf-${rf.id}`,
+          severity: rf.batteryBars <= 1 ? 'crit' : 'warn',
+          source: 'RF Wireless',
+          message: `${rf.channelName} battery low (${rf.batteryBars}/5 · ${rf.batteryMinutes}m)`,
+          ts: now,
+        });
+      }
+    }
+    const meters = audioBridge.getLatestMeters();
+    for (const ch of meters.channels) {
+      if (ch.clipping) {
+        out.push({
+          id: `alert-clip-${ch.routeId}`,
+          severity: 'crit',
+          source: 'Audio Input',
+          message: `Channel ${ch.channelIndex + 1} clipping (${ch.peakDbfs} dBFS)`,
+          ts: now,
+        });
+      }
+    }
+    const pcoLive = pcoService.getLiveStatus();
+    if (pcoLive.lastError) {
+      out.push({
+        id: 'alert-pco-err',
+        severity: 'warn',
+        source: 'Planning Center',
+        message: pcoLive.lastError,
+        ts: now,
+      });
+    }
+    return out;
+  };
 
   const audioBridge = new AudioBridge(coreDb.db, options.workspaceRoot, {
     onDevices: (devices) => {
@@ -155,30 +219,40 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   const ruleEngine = new RuleEngine(coreDb.db, oscEngine, audioBridge, showControl);
 
-  const buildSnapshot = (): SystemSnapshot => ({
-    serverTimeMs: Date.now(),
-    setupCompleted: settingsStore.isSetupCompleted(),
-    rooms: timerEngine.getRooms(),
-    serviceItemsByRoom: timerEngine.getAllServiceItemsByRoom(),
-    timersByRoom: timerEngine.getAllTimersByRoom(),
-    presets: presetStore.listPresets(),
-    activePresetId: presetStore.getActivePresetId(),
-    audioDevices: audioBridge.getDevices(),
-    audioRoutes: audioBridge.getRoutes(),
-    audioMeters: audioBridge.getLatestMeters(),
-    rtaSpectrum: audioBridge.getLatestRta(),
-    midiPorts: audioBridge.getMidiPorts(),
-    recentMidiEvents: audioBridge.getRecentMidiEvents(),
-    proPresenter: proPresenter.getState(),
-    pcoLive: pcoService.getLiveStatus(),
-    ...showControl.getState(),
-    automationRules: ruleEngine.listRules(),
-    integrationConfigs: settingsStore.listIntegrations(),
-    ndiSources: ndiDiscovery.getSources(),
-    ...telemetryHub.getSnapshotPart('main-auditorium'),
-    plugins: pluginManager.listInstalled(),
-    health: buildHealth(),
-  });
+  const buildSnapshot = (): SystemSnapshot => {
+    const stageMsgs: Record<string, StageMessage | null> = {};
+    for (const r of timerEngine.getRooms()) {
+      stageMsgs[r.id] = stageMessagesByRoom.get(r.id) ?? null;
+    }
+    return {
+      serverTimeMs: Date.now(),
+      setupCompleted: settingsStore.isSetupCompleted(),
+      orgSettings: authStore.getOrgSettings(),
+      operators: authStore.listOperators(),
+      rooms: timerEngine.getRooms(),
+      serviceItemsByRoom: timerEngine.getAllServiceItemsByRoom(),
+      timersByRoom: timerEngine.getAllTimersByRoom(),
+      stageMessagesByRoom: stageMsgs,
+      presets: presetStore.listPresets(),
+      activePresetId: presetStore.getActivePresetId(),
+      audioDevices: audioBridge.getDevices(),
+      audioRoutes: audioBridge.getRoutes(),
+      audioMeters: audioBridge.getLatestMeters(),
+      rtaSpectrum: audioBridge.getLatestRta(),
+      midiPorts: audioBridge.getMidiPorts(),
+      recentMidiEvents: audioBridge.getRecentMidiEvents(),
+      proPresenter: proPresenter.getState(),
+      pcoLive: pcoService.getLiveStatus(),
+      ...showControl.getState(),
+      automationRules: ruleEngine.listRules(),
+      integrationConfigs: settingsStore.listIntegrations(),
+      ndiSources: ndiDiscovery.getSources(),
+      ...telemetryHub.getSnapshotPart('main-auditorium'),
+      plugins: pluginManager.listInstalled(),
+      alerts: buildAlerts(),
+      health: buildHealth(),
+    };
+  };
 
   // WebSocket upgrade routing (`/ws` for dashboard, `/ws/esp32` for slim embedded telemetry)
   app.server.on('upgrade', (request, socket, head) => {
@@ -391,6 +465,28 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
         break;
       }
 
+      case 'stage.command': {
+        const nextMsg: StageMessage | null =
+          msg.payload.action === 'clear'
+            ? null
+            : {
+                roomId: msg.roomId,
+                text: msg.payload.text.trim(),
+                level: msg.payload.level,
+                flash: msg.payload.flash,
+                sentBy: msg.payload.sentBy,
+                updatedAtMs: Date.now(),
+              };
+        stageMessagesByRoom.set(msg.roomId, nextMsg);
+        broadcast({
+          type: 'stage.message',
+          ts: Date.now(),
+          roomId: msg.roomId,
+          payload: nextMsg,
+        });
+        break;
+      }
+
       case 'show.command': {
         const p = msg.payload;
         if (p.target === 'propresenter') {
@@ -527,6 +623,182 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     broadcast({ type: 'audio.routes', ts: Date.now(), payload: routes });
     return routes;
   });
+
+  app.delete<{ Params: { id: string } }>('/api/audio/routes/:id', async (request) => {
+    const routes = audioBridge.deleteRoute(request.params.id);
+    broadcast({ type: 'audio.routes', ts: Date.now(), payload: routes });
+    return routes;
+  });
+
+  // Operator Auth, Roles & Organization Scale APIs
+  app.get('/api/auth/me', async (request) => {
+    const token = request.headers['x-operator-token'] as string | undefined;
+    const operator = authStore.getOperatorByToken(token);
+    return {
+      operator,
+      orgSettings: authStore.getOrgSettings(),
+      operators: authStore.listOperators(),
+    };
+  });
+
+  app.post<{ Body: { username: string; pin: string } }>(
+    '/api/auth/login',
+    async (request, reply) => {
+      const res = authStore.login(request.body.username ?? '', request.body.pin ?? '');
+      if (!res) {
+        return reply.code(401).send({ error: 'Invalid operator username or PIN' });
+      }
+      return res;
+    },
+  );
+
+  app.post('/api/auth/logout', async (request) => {
+    const token = request.headers['x-operator-token'] as string | undefined;
+    if (token) authStore.logout(token);
+    return { ok: true };
+  });
+
+  app.get('/api/operators', async () => authStore.listOperators());
+
+  app.post<{
+    Body: {
+      id?: string;
+      username: string;
+      displayName: string;
+      role: OperatorRole;
+      campusScope?: string;
+      pin?: string;
+    };
+  }>('/api/operators', async (request, reply) => {
+    try {
+      const operators = authStore.createOrUpdateOperator(request.body);
+      broadcast({
+        type: 'settings.updated',
+        ts: Date.now(),
+        payload: {
+          setupCompleted: settingsStore.isSetupCompleted(),
+          orgSettings: authStore.getOrgSettings(),
+          operators,
+          integrationConfigs: settingsStore.listIntegrations(),
+        },
+      });
+      return operators;
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to save operator',
+      });
+    }
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/operators/:id', async (request, reply) => {
+    try {
+      const operators = authStore.deleteOperator(request.params.id);
+      broadcast({
+        type: 'settings.updated',
+        ts: Date.now(),
+        payload: {
+          setupCompleted: settingsStore.isSetupCompleted(),
+          orgSettings: authStore.getOrgSettings(),
+          operators,
+          integrationConfigs: settingsStore.listIntegrations(),
+        },
+      });
+      return operators;
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to delete operator',
+      });
+    }
+  });
+
+  app.put<{ Body: Partial<OrganizationSettings> & { applyRecommendedPreset?: boolean } }>(
+    '/api/org',
+    async (request) => {
+      const { applyRecommendedPreset, ...patch } = request.body;
+      const orgSettings = authStore.updateOrgSettings(patch);
+      let activePresetId = presetStore.getActivePresetId();
+      if (applyRecommendedPreset) {
+        const rec = authStore.getRecommendedPresetForScale(orgSettings.scaleTier);
+        if (presetStore.listPresets().some((p) => p.id === rec)) {
+          activePresetId = presetStore.activatePreset(rec);
+          broadcast({
+            type: 'preset.updated',
+            ts: Date.now(),
+            payload: { presets: presetStore.listPresets(), activePresetId },
+          });
+        }
+      }
+      broadcast({
+        type: 'settings.updated',
+        ts: Date.now(),
+        payload: {
+          setupCompleted: settingsStore.isSetupCompleted(),
+          orgSettings,
+          operators: authStore.listOperators(),
+          integrationConfigs: settingsStore.listIntegrations(),
+        },
+      });
+      return { orgSettings, activePresetId };
+    },
+  );
+
+  // Run-of-Show Manual CRUD & Stage Messages (usable with or without PCO)
+  app.post<{
+    Params: { roomId: string };
+    Body: Partial<ServiceItem> & { title: string; plannedDurationSec: number };
+  }>('/api/rooms/:roomId/items', async (request) => {
+    const items = timerEngine.upsertServiceItem(request.params.roomId, request.body);
+    broadcast({ type: 'ros.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
+    const timer = timerEngine.getTimerState(request.params.roomId);
+    if (timer) broadcast({ type: 'timer.state', ts: Date.now(), roomId: request.params.roomId, payload: timer });
+    return items;
+  });
+
+  app.delete<{ Params: { roomId: string; itemId: string } }>(
+    '/api/rooms/:roomId/items/:itemId',
+    async (request) => {
+      const items = timerEngine.deleteServiceItem(request.params.roomId, request.params.itemId);
+      broadcast({ type: 'ros.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
+      const timer = timerEngine.getTimerState(request.params.roomId);
+      if (timer) broadcast({ type: 'timer.state', ts: Date.now(), roomId: request.params.roomId, payload: timer });
+      return items;
+    },
+  );
+
+  app.post<{ Params: { roomId: string }; Body: { orderedIds: string[] } }>(
+    '/api/rooms/:roomId/items/reorder',
+    async (request) => {
+      const items = timerEngine.reorderServiceItems(request.params.roomId, request.body.orderedIds);
+      broadcast({ type: 'ros.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
+      return items;
+    },
+  );
+
+  app.post<{
+    Params: { roomId: string };
+    Body: { text: string; level?: 'info' | 'warn' | 'urgent'; flash?: boolean; sentBy?: string };
+  }>('/api/rooms/:roomId/stage-message', async (request) => {
+    const msg: StageMessage = {
+      roomId: request.params.roomId,
+      text: request.body.text.trim(),
+      level: request.body.level ?? 'info',
+      flash: Boolean(request.body.flash),
+      sentBy: request.body.sentBy ?? 'Booth',
+      updatedAtMs: Date.now(),
+    };
+    stageMessagesByRoom.set(request.params.roomId, msg);
+    broadcast({ type: 'stage.message', ts: Date.now(), roomId: request.params.roomId, payload: msg });
+    return msg;
+  });
+
+  app.delete<{ Params: { roomId: string } }>(
+    '/api/rooms/:roomId/stage-message',
+    async (request) => {
+      stageMessagesByRoom.set(request.params.roomId, null);
+      broadcast({ type: 'stage.message', ts: Date.now(), roomId: request.params.roomId, payload: null });
+      return { ok: true };
+    },
+  );
 
   // Phase 3: PCO, Automation Rules, Companion inbound trigger, OBS connect, DIY adapter
   const getSavedPcoCfg = (): Partial<PcoSyncConfig> => {
@@ -1192,6 +1464,7 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
             payload: {
               rfChannels: snapPart.rfChannels,
               broadcastMetrics: snapPart.broadcastMetrics,
+              alerts: buildAlerts(),
             },
           });
         }

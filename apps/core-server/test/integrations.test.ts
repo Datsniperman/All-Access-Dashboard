@@ -9,6 +9,7 @@ import { encodeOscPacket, decodeOscPacket } from '../src/automation/oscEngine.js
 import { ProPresenterClient } from '../src/integrations/proPresenterClient.js';
 import { NdiDiscovery, buildMdnsPtrQuery } from '../src/integrations/ndiDiscovery.js';
 import { PcoService } from '../src/integrations/pcoService.js';
+import { AuthStore } from '../src/state/authStore.js';
 import { openDatabase } from '../src/db/database.js';
 import { PluginManager } from '../src/plugins/pluginManager.js';
 import { createCoreServer } from '../src/server.js';
@@ -385,6 +386,173 @@ test('ProPresenter live polling detects slide changes and WebSocket auto-trackin
     ws.close();
     assert.equal(timerUpdated.status, 'running');
     assert.equal(timerUpdated.activeItemId, 'main-3');
+  } finally {
+    await server.stop();
+  }
+});
+
+test('AuthStore enforces PIN verification, session tokens, and last-admin protection', () => {
+  const coreDb = openDatabase(':memory:');
+  try {
+    const auth = new AuthStore(coreDb.db);
+    assert.equal(auth.listOperators().length, 4);
+
+    assert.equal(auth.login('admin', '9999'), null);
+
+    const session = auth.login('admin', '1234');
+    assert.ok(session);
+    assert.equal(session.operator.username, 'admin');
+    assert.equal(auth.getOperatorByToken(session.token)?.id, 'op-admin');
+
+    assert.throws(() => auth.deleteOperator('op-admin'), /At least one Admin/i);
+
+    const afterCreate = auth.createOrUpdateOperator({
+      username: 'volunteer1',
+      displayName: 'Camera Op',
+      role: 'operator',
+      campusScope: 'all',
+      pin: '5678',
+    });
+    const created = afterCreate.find((o) => o.username === 'volunteer1');
+    assert.ok(created);
+    assert.ok(auth.login('volunteer1', '5678'));
+
+    const afterDelete = auth.deleteOperator(created.id);
+    assert.equal(afterDelete.some((o) => o.id === created.id), false);
+
+    auth.logout(session.token);
+    assert.equal(auth.getOperatorByToken(session.token), null);
+  } finally {
+    coreDb.close();
+  }
+});
+
+test('CoreServer handles org scale, operator auth, manual ROS CRUD, and stage messages over REST + WS', async () => {
+  const server = await createCoreServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbPath: ':memory:',
+    workspaceRoot: path.resolve(process.cwd(), '..', '..'),
+  });
+
+  try {
+    const address = await server.start();
+    const ws = new WebSocket(address.replace('http://', 'ws://') + '/ws');
+    const stageEvents: Array<{ roomId: string; payload: { text: string } | null }> = [];
+
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('WS handshake timeout')), 3000);
+      ws.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString('utf8')) as {
+          type: string;
+          roomId?: string;
+          payload?: { text: string } | null;
+        };
+        if (msg.type === 'system.snapshot') {
+          clearTimeout(timeout);
+          resolve();
+        } else if (msg.type === 'stage.message' && msg.roomId) {
+          stageEvents.push({ roomId: msg.roomId, payload: msg.payload ?? null });
+        }
+      });
+    });
+
+    // 1. Auth login + /api/auth/me + logout
+    const badLogin = await fetch(`${address}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', pin: '0000' }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    const goodLoginRes = await fetch(`${address}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', pin: '1234' }),
+    });
+    assert.equal(goodLoginRes.status, 200);
+    const goodLogin = (await goodLoginRes.json()) as { token: string; operator: { username: string } };
+    assert.equal(goodLogin.operator.username, 'admin');
+
+    const meRes = await fetch(`${address}/api/auth/me`, {
+      headers: { 'x-operator-token': goodLogin.token },
+    });
+    const me = (await meRes.json()) as { operator: { username: string } | null };
+    assert.equal(me.operator?.username, 'admin');
+
+    // 2. Org settings & recommended preset switch for small (50-300) venues
+    const orgRes = await fetch(`${address}/api/org`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        organizationName: 'Community Chapel',
+        scaleTier: 'small',
+        requireLanAuth: true,
+        applyRecommendedPreset: true,
+      }),
+    });
+    assert.equal(orgRes.status, 200);
+    const orgData = (await orgRes.json()) as {
+      orgSettings: { organizationName: string; scaleTier: string; requireLanAuth: boolean };
+      activePresetId: string;
+    };
+    assert.equal(orgData.orgSettings.organizationName, 'Community Chapel');
+    assert.equal(orgData.orgSettings.scaleTier, 'small');
+    assert.equal(orgData.orgSettings.requireLanAuth, true);
+    assert.equal(orgData.activePresetId, 'preset-portable-essential');
+
+    // 3. Manual Run-of-Show Item CRUD & Reorder
+    const addItemRes = await fetch(`${address}/api/rooms/main-auditorium/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Baptism Moment',
+        itemType: 'element',
+        plannedDurationSec: 240,
+        notes: 'cue camera 2',
+      }),
+    });
+    assert.equal(addItemRes.status, 200);
+    const itemsAfterAdd = (await addItemRes.json()) as Array<{ id: string; title: string }>;
+    const createdItem = itemsAfterAdd.find((i) => i.title === 'Baptism Moment');
+    assert.ok(createdItem);
+
+    const reorderedIds = [
+      createdItem.id,
+      ...itemsAfterAdd.filter((i) => i.id !== createdItem.id).map((i) => i.id),
+    ];
+    const reorderRes = await fetch(`${address}/api/rooms/main-auditorium/items/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderedIds: reorderedIds }),
+    });
+    assert.equal(reorderRes.status, 200);
+    const reorderedItems = (await reorderRes.json()) as Array<{ id: string; sortOrder: number }>;
+    assert.equal(reorderedItems[0].id, createdItem.id);
+
+    const delItemRes = await fetch(
+      `${address}/api/rooms/main-auditorium/items/${encodeURIComponent(createdItem.id)}`,
+      { method: 'DELETE' },
+    );
+    assert.equal(delItemRes.status, 200);
+    const itemsAfterDel = (await delItemRes.json()) as Array<{ id: string }>;
+    assert.equal(itemsAfterDel.some((i) => i.id === createdItem.id), false);
+
+    // 4. Stage Message broadcast + clear
+    const stagePost = await fetch(`${address}/api/rooms/main-auditorium/stage-message`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Wrap up in 60s', level: 'urgent', flash: true, sentBy: 'TD' }),
+    });
+    assert.equal(stagePost.status, 200);
+
+    await fetch(`${address}/api/rooms/main-auditorium/stage-message`, { method: 'DELETE' });
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.ok(stageEvents.some((e) => e.roomId === 'main-auditorium' && e.payload?.text === 'Wrap up in 60s'));
+    assert.ok(stageEvents.some((e) => e.roomId === 'main-auditorium' && e.payload === null));
+
+    ws.close();
   } finally {
     await server.stop();
   }

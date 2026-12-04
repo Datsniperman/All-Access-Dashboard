@@ -1,3 +1,39 @@
+export type OrganizationScale = 'small' | 'medium' | 'mega';
+export type OperatorRole = 'admin' | 'operator' | 'audio' | 'display';
+
+export interface OperatorAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  role: OperatorRole;
+  campusScope: string;
+  createdAt: number;
+  lastLoginAt: number | null;
+}
+
+export interface OrganizationSettings {
+  organizationName: string;
+  scaleTier: OrganizationScale;
+  requireLanAuth: boolean;
+}
+
+export interface StageMessage {
+  roomId: string;
+  text: string;
+  level: 'info' | 'warn' | 'urgent';
+  flash: boolean;
+  sentBy: string;
+  updatedAtMs: number;
+}
+
+export interface ProductionAlert {
+  id: string;
+  severity: 'warn' | 'crit';
+  source: string;
+  message: string;
+  ts: number;
+}
+
 export type ServiceItemType = 'song' | 'message' | 'element' | 'countdown' | 'video';
 
 export interface Room {
@@ -513,9 +549,12 @@ export interface Esp32TelemetryFrame {
 export interface SystemSnapshot {
   serverTimeMs: number;
   setupCompleted: boolean;
+  orgSettings: OrganizationSettings;
+  operators: OperatorAccount[];
   rooms: Room[];
   serviceItemsByRoom: Record<string, ServiceItem[]>;
   timersByRoom: Record<string, RoomTimerState>;
+  stageMessagesByRoom: Record<string, StageMessage | null>;
   presets: DashboardPreset[];
   activePresetId: string;
   audioDevices: AudioDeviceInfo[];
@@ -540,6 +579,7 @@ export interface SystemSnapshot {
   broadcastMetrics: BroadcastMetricsState;
   commsTranscript: CommsTranscriptLine[];
   plugins: InstalledPlugin[];
+  alerts: ProductionAlert[];
   health: SystemHealth;
 }
 
@@ -577,6 +617,13 @@ export type WsClientMessage =
         | { action: 'set_rta_smoothing'; smoothing: RtaSmoothing };
     }
   | {
+      type: 'stage.command';
+      roomId: string;
+      payload:
+        | { action: 'send'; text: string; level: 'info' | 'warn' | 'urgent'; flash: boolean; sentBy: string }
+        | { action: 'clear' };
+    }
+  | {
       type: 'show.command';
       payload:
         | { target: 'propresenter'; action: 'next' | 'prev' | 'trigger_cue' | 'toggle_autotrack'; roomId?: string; cueName?: string; enabled?: boolean }
@@ -598,7 +645,8 @@ export type WsServerMessage =
   | { type: 'audio.rta'; ts: number; payload: RtaSpectrumFrame }
   | { type: 'midi.event'; ts: number; payload: MidiMessageEvent }
   | { type: 'show.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'proPresenter' | 'pcoLive' | 'obs' | 'vmix' | 'qsys' | 'companion' | 'automationRules'>> }
-  | { type: 'telemetry.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'rfChannels' | 'smaart' | 'stageGear' | 'ndiSources' | 'videoFeeds' | 'broadcastMetrics' | 'commsTranscript' | 'plugins'>> }
-  | { type: 'settings.updated'; ts: number; payload: { setupCompleted: boolean; integrationConfigs: IntegrationConfigRecord[]; rooms?: Room[] } }
+  | { type: 'telemetry.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'rfChannels' | 'smaart' | 'stageGear' | 'ndiSources' | 'videoFeeds' | 'broadcastMetrics' | 'commsTranscript' | 'plugins' | 'alerts'>> }
+  | { type: 'stage.message'; ts: number; roomId: string; payload: StageMessage | null }
+  | { type: 'settings.updated'; ts: number; payload: { setupCompleted: boolean; orgSettings?: OrganizationSettings; operators?: OperatorAccount[]; integrationConfigs: IntegrationConfigRecord[]; rooms?: Room[] } }
   | { type: 'system.health'; ts: number; payload: SystemHealth }
   | { type: 'server.error'; ts: number; payload: { message: string } };

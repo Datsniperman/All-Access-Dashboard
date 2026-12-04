@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Calendar,
   Clock,
   Film,
   Hand,
   MessageSquare,
   Music,
+  Pencil,
   Play,
+  Plus,
   Radio,
   RefreshCw,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   formatClockMs,
@@ -18,6 +24,7 @@ import {
   type Room,
   type RoomTimerState,
   type ServiceItem,
+  type ServiceItemType,
   type TimerAction,
 } from '@all-access/protocol';
 
@@ -58,6 +65,20 @@ export function RunOfShowWidget({
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [pcoMode, setPcoMode] = useState<'live' | 'demo'>('demo');
   const [syncing, setSyncing] = useState(false);
+
+  // Manual Cue Editor state (usable with or without PCO)
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [cueTitle, setCueTitle] = useState('');
+  const [cueType, setCueType] = useState<ServiceItemType>('element');
+  const [cueMinutes, setCueMinutes] = useState(5);
+  const [cueSeconds, setCueSeconds] = useState(0);
+  const [cueKey, setCueKey] = useState('');
+  const [cueBpm, setCueBpm] = useState('');
+  const [cueArrangement, setCueArrangement] = useState('');
+  const [cueNotes, setCueNotes] = useState('');
+  const [savingCue, setSavingCue] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -158,6 +179,88 @@ export function RunOfShowWidget({
     });
   };
 
+  const openAddCue = () => {
+    setEditingId(null);
+    setCueTitle('');
+    setCueType('element');
+    setCueMinutes(5);
+    setCueSeconds(0);
+    setCueKey('');
+    setCueBpm('');
+    setCueArrangement('');
+    setCueNotes('');
+    setEditorOpen(true);
+  };
+
+  const openEditCue = (item: ServiceItem) => {
+    setEditingId(item.id);
+    setCueTitle(item.title);
+    setCueType(item.itemType);
+    setCueMinutes(Math.floor(item.plannedDurationSec / 60));
+    setCueSeconds(item.plannedDurationSec % 60);
+    setCueKey(item.songKey ?? '');
+    setCueBpm(item.bpm ? String(item.bpm) : '');
+    setCueArrangement(item.arrangement ?? '');
+    setCueNotes(item.notes ?? '');
+    setEditorOpen(true);
+  };
+
+  const handleSaveCue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cueTitle.trim()) return;
+    setSavingCue(true);
+    try {
+      const plannedDurationSec = Math.max(5, cueMinutes * 60 + cueSeconds);
+      const parsedBpm = Number(cueBpm);
+      await fetch(`/api/rooms/${encodeURIComponent(room.id)}/items`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingId ?? undefined,
+          title: cueTitle.trim(),
+          itemType: cueType,
+          plannedDurationSec,
+          songKey: cueKey.trim() || null,
+          bpm: Number.isFinite(parsedBpm) && parsedBpm > 0 ? parsedBpm : null,
+          arrangement: cueArrangement.trim() || null,
+          notes: cueNotes.trim() || null,
+        }),
+      });
+      setEditorOpen(false);
+    } finally {
+      setSavingCue(false);
+    }
+  };
+
+  const handleDeleteCue = async (itemId: string) => {
+    if (confirmDeleteId !== itemId) {
+      setConfirmDeleteId(itemId);
+      setTimeout(() => {
+        setConfirmDeleteId((cur) => (cur === itemId ? null : cur));
+      }, 3000);
+      return;
+    }
+    setConfirmDeleteId(null);
+    await fetch(`/api/rooms/${encodeURIComponent(room.id)}/items/${encodeURIComponent(itemId)}`, {
+      method: 'DELETE',
+    });
+  };
+
+  const handleMoveCue = async (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= items.length) return;
+    const reordered = [...items];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIndex, 0, moved);
+    await fetch(`/api/rooms/${encodeURIComponent(room.id)}/items/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderedIds: reordered.map((i) => i.id) }),
+    });
+  };
+
+  const totalPlannedSec = items.reduce((acc, item) => acc + item.plannedDurationSec, 0);
+
   return (
     <div className="flex flex-col gap-2">
       {/* PCO Plan Selector & Weekly Auto-Pull Bar */}
@@ -253,6 +356,136 @@ export function RunOfShowWidget({
         </div>
       )}
 
+      {/* Service Duration Summary & Manual Cue Creator Bar */}
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="font-mono text-[10px] text-slate-400">
+          {items.length} CUES · {formatClockMs(totalPlannedSec * 1000)} TOTAL PLANNED
+        </span>
+        <button
+          type="button"
+          onClick={() => (editorOpen ? setEditorOpen(false) : openAddCue())}
+          className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+        >
+          {editorOpen ? (
+            <>
+              <X className="h-3 w-3" /> Close Editor
+            </>
+          ) : (
+            <>
+              <Plus className="h-3 w-3" /> Add Cue
+            </>
+          )}
+        </button>
+      </div>
+
+      {editorOpen && (
+        <form
+          onSubmit={(e) => void handleSaveCue(e)}
+          className="flex flex-col gap-2 rounded border border-[#1e2633] bg-[#080b10] p-2.5 text-[11px]"
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[10px] font-bold uppercase text-sky-300">
+              {editingId ? 'Edit Cue' : 'New Run-of-Show Cue'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+            <input
+              type="text"
+              required
+              placeholder="Cue Title (e.g. Praise Opener)"
+              value={cueTitle}
+              onChange={(e) => setCueTitle(e.target.value)}
+              className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 text-slate-100 sm:col-span-2"
+            />
+            <select
+              value={cueType}
+              onChange={(e) => setCueType(e.target.value as ServiceItemType)}
+              className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 text-slate-200"
+            >
+              <option value="song">Song</option>
+              <option value="message">Message</option>
+              <option value="element">Element / Transition</option>
+              <option value="countdown">Countdown</option>
+              <option value="video">Video</option>
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            <label className="flex items-center gap-1 text-slate-400">
+              Min
+              <input
+                type="number"
+                min={0}
+                max={180}
+                value={cueMinutes}
+                onChange={(e) => setCueMinutes(Math.max(0, Number(e.target.value) || 0))}
+                className="w-full rounded border border-[#263142] bg-[#0e131b] px-1.5 py-1 font-mono text-slate-100"
+              />
+            </label>
+            <label className="flex items-center gap-1 text-slate-400">
+              Sec
+              <input
+                type="number"
+                min={0}
+                max={59}
+                value={cueSeconds}
+                onChange={(e) =>
+                  setCueSeconds(Math.min(59, Math.max(0, Number(e.target.value) || 0)))
+                }
+                className="w-full rounded border border-[#263142] bg-[#0e131b] px-1.5 py-1 font-mono text-slate-100"
+              />
+            </label>
+            <input
+              type="text"
+              placeholder="Key (e.g. A)"
+              value={cueKey}
+              onChange={(e) => setCueKey(e.target.value)}
+              className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 text-slate-100"
+            />
+            <input
+              type="number"
+              min={30}
+              max={260}
+              placeholder="BPM"
+              value={cueBpm}
+              onChange={(e) => setCueBpm(e.target.value)}
+              className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 font-mono text-slate-100"
+            />
+          </div>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <input
+              type="text"
+              placeholder="Arrangement / Team"
+              value={cueArrangement}
+              onChange={(e) => setCueArrangement(e.target.value)}
+              className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 text-slate-100"
+            />
+            <input
+              type="text"
+              placeholder="Production notes"
+              value={cueNotes}
+              onChange={(e) => setCueNotes(e.target.value)}
+              className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 text-slate-100"
+            />
+          </div>
+          <div className="flex justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setEditorOpen(false)}
+              className="rounded border border-[#263142] bg-[#111620] px-2.5 py-1 text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingCue}
+              className="rounded bg-emerald-500/20 px-3 py-1 font-semibold text-emerald-200 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30 disabled:opacity-50"
+            >
+              {savingCue ? 'Saving...' : editingId ? 'Update Cue' : 'Add Cue'}
+            </button>
+          </div>
+        </form>
+      )}
+
       {/* Items Queue */}
       <div className="flex flex-col gap-1.5">
         {items.map((item, index) => {
@@ -295,6 +528,44 @@ export function RunOfShowWidget({
                   <span className="font-mono text-xs tabular-nums text-slate-300">
                     {formatClockMs(item.plannedDurationSec * 1000)}
                   </span>
+                  <button
+                    type="button"
+                    disabled={index === 0}
+                    onClick={() => void handleMoveCue(index, -1)}
+                    className="rounded border border-[#232d3d] bg-[#111620] p-1 text-slate-400 opacity-60 hover:text-slate-200 disabled:opacity-20 group-hover:opacity-100"
+                    title="Move cue up"
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={index === items.length - 1}
+                    onClick={() => void handleMoveCue(index, 1)}
+                    className="rounded border border-[#232d3d] bg-[#111620] p-1 text-slate-400 opacity-60 hover:text-slate-200 disabled:opacity-20 group-hover:opacity-100"
+                    title="Move cue down"
+                  >
+                    <ArrowDown className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditCue(item)}
+                    className="rounded border border-[#232d3d] bg-[#111620] p-1 text-slate-400 opacity-60 hover:border-sky-500/40 hover:text-sky-200 group-hover:opacity-100"
+                    title="Edit cue"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteCue(item.id)}
+                    className={`rounded border px-1 py-1 text-[10px] font-semibold transition-colors ${
+                      confirmDeleteId === item.id
+                        ? 'border-red-500 bg-red-600/30 text-red-100'
+                        : 'border-[#232d3d] bg-[#111620] text-slate-400 opacity-60 hover:border-red-500/40 hover:text-red-300 group-hover:opacity-100'
+                    }`}
+                    title={confirmDeleteId === item.id ? 'Click again to delete' : 'Delete cue'}
+                  >
+                    {confirmDeleteId === item.id ? 'Del?' : <Trash2 className="h-3 w-3" />}
+                  </button>
                   {!isActive && (
                     <button
                       type="button"

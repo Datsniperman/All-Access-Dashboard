@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Activity, Mic, RefreshCw, Square, Volume2 } from 'lucide-react';
+import { Activity, Mic, Plus, RefreshCw, Square, Trash2, Volume2, X } from 'lucide-react';
 import type {
   AudioDeviceInfo,
+  AudioDriverType,
   AudioMetersFrame,
   AudioRouteConfig,
+  AudioRouteTarget,
   MidiPortInfo,
 } from '@all-access/protocol';
 
@@ -17,6 +19,8 @@ interface AudioDeviceMonitorWidgetProps {
   onToggleSimulation: (enabled: boolean) => void;
   onStartCapture: (deviceId: string, sampleRate: number, bufferSize: number) => void;
   onStopCapture: () => void;
+  onSaveRoute?: (route: AudioRouteConfig) => void;
+  onDeleteRoute?: (routeId: string) => void;
 }
 
 export function AudioDeviceMonitorWidget({
@@ -29,14 +33,61 @@ export function AudioDeviceMonitorWidget({
   onToggleSimulation,
   onStartCapture,
   onStopCapture,
+  onSaveRoute,
+  onDeleteRoute,
 }: AudioDeviceMonitorWidgetProps) {
+  const [selectedCaptureDevice, setSelectedCaptureDevice] = useState('default-wasapi-in');
   const [sampleRate, setSampleRate] = useState(48000);
   const [bufferSize, setBufferSize] = useState(256);
+
+  const [addingRoute, setAddingRoute] = useState(false);
+  const [routeLabel, setRouteLabel] = useState('Aux Input 1');
+  const [routeDeviceId, setRouteDeviceId] = useState('default-wasapi-in');
+  const [routeDriverType, setRouteDriverType] = useState<AudioDriverType>('wasapi');
+  const [routeChannelIndex, setRouteChannelIndex] = useState(0);
+  const [routeTargetRole, setRouteTargetRole] = useState<AudioRouteTarget>('spl_rta');
+  const [routeCalOffset, setRouteCalOffset] = useState(94);
 
   const isSimulating = meters.engineState === 'simulated';
   const isStreaming = meters.engineState === 'streaming';
   const asioDevices = devices.filter((d) => d.driverType === 'asio');
   const wasapiDevices = devices.filter((d) => d.driverType === 'wasapi');
+  const wasapiInputs = wasapiDevices.filter((d) => d.inputChannels > 0);
+
+  const handleSaveNewRoute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!routeLabel.trim()) return;
+    const newRoute: AudioRouteConfig = {
+      id: `route-${Date.now().toString(36)}`,
+      deviceId: routeDeviceId,
+      driverType: routeDriverType,
+      channelIndex: routeChannelIndex,
+      channelLabel: routeLabel.trim(),
+      targetRole: routeTargetRole,
+      calibrationOffsetDb: routeCalOffset,
+      enabled: true,
+    };
+    if (onSaveRoute) {
+      onSaveRoute(newRoute);
+    } else {
+      await fetch('/api/audio/routes', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newRoute),
+      });
+    }
+    setAddingRoute(false);
+  };
+
+  const handleRemoveRoute = async (routeId: string) => {
+    if (onDeleteRoute) {
+      onDeleteRoute(routeId);
+    } else {
+      await fetch(`/api/audio/routes/${encodeURIComponent(routeId)}`, {
+        method: 'DELETE',
+      });
+    }
+  };
 
   return (
     <div className="flex h-full flex-col gap-2.5">
@@ -60,6 +111,19 @@ export function AudioDeviceMonitorWidget({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+          <select
+            value={selectedCaptureDevice}
+            onChange={(e) => setSelectedCaptureDevice(e.target.value)}
+            className="max-w-[160px] rounded border border-[#232d3d] bg-[#111620] px-1.5 py-1 text-slate-200"
+            title="Select Windows WASAPI capture input"
+          >
+            <option value="default-wasapi-in">Default WASAPI Input</option>
+            {wasapiInputs.map((d) => (
+              <option key={d.id} value={d.name}>
+                {d.name} ({d.inputChannels}ch)
+              </option>
+            ))}
+          </select>
           <select
             value={sampleRate}
             onChange={(e) => setSampleRate(Number(e.target.value))}
@@ -90,7 +154,7 @@ export function AudioDeviceMonitorWidget({
           ) : (
             <button
               type="button"
-              onClick={() => onStartCapture('default-wasapi-in', sampleRate, bufferSize)}
+              onClick={() => onStartCapture(selectedCaptureDevice, sampleRate, bufferSize)}
               className="flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 font-sans text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
             >
               <Mic className="h-3 w-3" /> Live Capture
@@ -123,11 +187,103 @@ export function AudioDeviceMonitorWidget({
 
       {/* Live Channel Routing Matrix */}
       <div className="flex flex-col gap-1.5">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-          Per-Channel Audio Routing Matrix ({meters.sampleRate / 1000} kHz)
+        <div className="flex items-center justify-between">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Per-Channel Audio Routing Matrix ({meters.sampleRate / 1000} kHz)
+          </div>
+          <button
+            type="button"
+            onClick={() => setAddingRoute((v) => !v)}
+            className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+          >
+            {addingRoute ? (
+              <>
+                <X className="h-3 w-3" /> Cancel
+              </>
+            ) : (
+              <>
+                <Plus className="h-3 w-3" /> Add Route
+              </>
+            )}
+          </button>
         </div>
+
+        {addingRoute && (
+          <form
+            onSubmit={(e) => void handleSaveNewRoute(e)}
+            className="grid grid-cols-2 gap-1.5 rounded border border-[#1e2633] bg-[#080b10] p-2 text-[11px] sm:grid-cols-3"
+          >
+            <input
+              type="text"
+              required
+              placeholder="Label (e.g. Balcony Mic)"
+              value={routeLabel}
+              onChange={(e) => setRouteLabel(e.target.value)}
+              className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 text-slate-100"
+            />
+            <select
+              value={routeDeviceId}
+              onChange={(e) => {
+                const val = e.target.value;
+                setRouteDeviceId(val);
+                const found = devices.find((d) => d.id === val || d.name === val);
+                if (found) setRouteDriverType(found.driverType);
+              }}
+              className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 text-slate-200"
+            >
+              <option value="default-wasapi-in">Default WASAPI Input</option>
+              {devices.map((d) => (
+                <option key={d.id} value={d.id}>
+                  [{d.driverType.toUpperCase()}] {d.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={routeTargetRole}
+              onChange={(e) => setRouteTargetRole(e.target.value as AudioRouteTarget)}
+              className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 text-slate-200"
+            >
+              <option value="spl_rta">SPL & RTA</option>
+              <option value="broadcast_meter">Broadcast Meter</option>
+              <option value="comms_stt">Comms STT</option>
+              <option value="unassigned">Unassigned</option>
+            </select>
+            <label className="flex items-center gap-1 text-slate-400">
+              Ch #
+              <input
+                type="number"
+                min={1}
+                max={64}
+                value={routeChannelIndex + 1}
+                onChange={(e) =>
+                  setRouteChannelIndex(Math.max(0, (Number(e.target.value) || 1) - 1))
+                }
+                className="w-full rounded border border-[#263142] bg-[#0e131b] px-1.5 py-1 font-mono text-slate-100"
+              />
+            </label>
+            <label className="flex items-center gap-1 text-slate-400">
+              Cal dB
+              <input
+                type="number"
+                step={0.5}
+                value={routeCalOffset}
+                onChange={(e) => setRouteCalOffset(Number(e.target.value) || 94)}
+                className="w-full rounded border border-[#263142] bg-[#0e131b] px-1.5 py-1 font-mono text-slate-100"
+              />
+            </label>
+            <button
+              type="submit"
+              className="rounded bg-emerald-500/20 px-2 py-1 font-semibold text-emerald-200 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30"
+            >
+              Save Route
+            </button>
+          </form>
+        )}
+
         {routes.map((route) => {
-          const chMeter = meters.channels.find((c) => c.routeId === route.id);
+          const chMeter = meters.channels.find(
+            (c) => c.routeId === route.id || c.channelIndex === route.channelIndex,
+          );
           const dbfs = chMeter?.rmsDbfs ?? -60;
           const pct = Math.max(0, Math.min(100, ((dbfs + 60) / 60) * 100));
 
@@ -138,7 +294,10 @@ export function AudioDeviceMonitorWidget({
             >
               <div className="flex items-center justify-between text-[11px]">
                 <span className="truncate font-medium text-slate-200">
-                  {route.channelLabel}
+                  {route.channelLabel}{' '}
+                  <span className="font-mono text-[10px] text-slate-500">
+                    (Ch {route.channelIndex + 1})
+                  </span>
                 </span>
                 <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
                   <span className="rounded bg-[#111620] px-1.5 py-0.5 text-[10px] uppercase text-slate-400">
@@ -150,6 +309,14 @@ export function AudioDeviceMonitorWidget({
                   <span className="text-slate-400">
                     {chMeter ? `${chMeter.rmsDbfs.toFixed(1)} dBFS` : '-∞'}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveRoute(route.id)}
+                    className="rounded p-0.5 text-slate-500 hover:bg-red-500/15 hover:text-red-300"
+                    title="Delete audio route"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
                 </div>
               </div>
               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#151c27]">

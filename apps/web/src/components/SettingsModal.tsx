@@ -1,6 +1,13 @@
 import { useState } from 'react';
-import { Plus, Settings, Sparkles, Trash2, X } from 'lucide-react';
-import type { AudioRouteConfig, AutomationRule, SystemSnapshot } from '@all-access/protocol';
+import { Building2, Lock, Pencil, Plus, Settings, Sparkles, Trash2, Users, X } from 'lucide-react';
+import type {
+  AudioRouteConfig,
+  AutomationRule,
+  OperatorAccount,
+  OperatorRole,
+  OrganizationScale,
+  SystemSnapshot,
+} from '@all-access/protocol';
 import { INTEGRATION_GUIDES } from '../data/setupGuides';
 import { IntegrationConfigCard } from './IntegrationConfigCard';
 
@@ -12,6 +19,8 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
+type SettingsTab = 'org' | 'show' | 'broadcast' | 'audio' | 'rooms' | 'rules';
+
 export function SettingsModal({
   snapshot,
   onSaveAudioRoute,
@@ -19,7 +28,20 @@ export function SettingsModal({
   onOpenWizard,
   onClose,
 }: SettingsModalProps) {
-  const [tab, setTab] = useState<'rooms' | 'audio' | 'show' | 'broadcast' | 'rules'>('show');
+  const [tab, setTab] = useState<SettingsTab>('org');
+  const [orgName, setOrgName] = useState(snapshot.orgSettings.organizationName);
+  const [scaleTier, setScaleTier] = useState<OrganizationScale>(snapshot.orgSettings.scaleTier);
+  const [requireLanAuth, setRequireLanAuth] = useState(snapshot.orgSettings.requireLanAuth);
+  const [orgStatus, setOrgStatus] = useState<string | null>(null);
+
+  const [opEditId, setOpEditId] = useState<string | undefined>(undefined);
+  const [opUsername, setOpUsername] = useState('');
+  const [opDisplayName, setOpDisplayName] = useState('');
+  const [opRole, setOpRole] = useState<OperatorRole>('operator');
+  const [opCampusScope, setOpCampusScope] = useState('all');
+  const [opPin, setOpPin] = useState('');
+  const [opError, setOpError] = useState<string | null>(null);
+
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomCampus, setNewRoomCampus] = useState('Central Campus');
   const [newRoomColor, setNewRoomColor] = useState('#38bdf8');
@@ -28,6 +50,87 @@ export function SettingsModal({
   const [ruleOscAddr, setRuleOscAddr] = useState('/lighting/cue/go');
 
   const cfgByProvider = new Map(snapshot.integrationConfigs.map((c) => [c.provider, c]));
+
+  const saveOrg = async (applyRecommendedPreset: boolean) => {
+    setOrgStatus(null);
+    const res = await fetch('/api/org', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        organizationName: orgName.trim() || 'Production Venue',
+        scaleTier,
+        requireLanAuth,
+        applyRecommendedPreset,
+      }),
+    });
+    if (res.ok) {
+      setOrgStatus(
+        applyRecommendedPreset
+          ? 'Saved organization settings & switched to recommended preset.'
+          : 'Saved organization settings.',
+      );
+    }
+  };
+
+  const startEditOperator = (op: OperatorAccount) => {
+    setOpEditId(op.id);
+    setOpUsername(op.username);
+    setOpDisplayName(op.displayName);
+    setOpRole(op.role);
+    setOpCampusScope(op.campusScope);
+    setOpPin('');
+    setOpError(null);
+  };
+
+  const resetOpForm = () => {
+    setOpEditId(undefined);
+    setOpUsername('');
+    setOpDisplayName('');
+    setOpRole('operator');
+    setOpCampusScope('all');
+    setOpPin('');
+    setOpError(null);
+  };
+
+  const saveOperator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOpError(null);
+    if (!opUsername.trim() || !opDisplayName.trim()) {
+      setOpError('Username and display name are required.');
+      return;
+    }
+    if (!opEditId && !opPin.trim()) {
+      setOpError('A PIN is required when creating a new operator.');
+      return;
+    }
+    const res = await fetch('/api/operators', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: opEditId,
+        username: opUsername.trim(),
+        displayName: opDisplayName.trim(),
+        role: opRole,
+        campusScope: opCampusScope.trim() || '*',
+        pin: opPin.trim() || undefined,
+      }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setOpError(data.error ?? 'Failed to save operator');
+      return;
+    }
+    resetOpForm();
+  };
+
+  const deleteOperator = async (id: string) => {
+    setOpError(null);
+    const res = await fetch(`/api/operators/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setOpError(data.error ?? 'Failed to delete operator');
+    }
+  };
 
   const addRoom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,6 +211,7 @@ export function SettingsModal({
         {/* Tabs */}
         <div className="flex flex-wrap gap-1 border-b border-[#18202c] bg-[#080b10] px-4 py-2 text-xs">
           {[
+            ['org', 'Venue, Scale & Operators'],
             ['show', 'Show Control & PCO'],
             ['broadcast', 'Audio, RF & Broadcast'],
             ['audio', 'Audio Routing & Calibration'],
@@ -117,7 +221,7 @@ export function SettingsModal({
             <button
               key={key}
               type="button"
-              onClick={() => setTab(key as typeof tab)}
+              onClick={() => setTab(key as SettingsTab)}
               className={`rounded px-2.5 py-1 font-medium ${
                 tab === key
                   ? 'bg-sky-500/20 text-sky-200'
@@ -130,6 +234,203 @@ export function SettingsModal({
         </div>
 
         <div className="flex-1 space-y-3 overflow-auto p-4">
+          {tab === 'org' && (
+            <div className="space-y-4">
+              {/* Organization & Scale Tier */}
+              <div className="space-y-3 rounded-lg border border-[#18202c] bg-[#080b10] p-3.5 text-xs">
+                <div className="flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-sky-400" />
+                  <h3 className="font-bold uppercase tracking-wider text-slate-100">
+                    Organization & Scale Profile
+                  </h3>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-400">Venue / Church Name</span>
+                    <input
+                      type="text"
+                      value={orgName}
+                      onChange={(e) => setOrgName(e.target.value)}
+                      className="w-full rounded border border-[#1e2633] bg-[#0b0e14] px-2.5 py-1.5 text-slate-100"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-400">Production Scale Tier</span>
+                    <select
+                      value={scaleTier}
+                      onChange={(e) => setScaleTier(e.target.value as OrganizationScale)}
+                      className="w-full rounded border border-[#1e2633] bg-[#0b0e14] px-2.5 py-1.5 text-slate-100"
+                    >
+                      <option value="small">Small / Portable (50–300)</option>
+                      <option value="medium">Sanctuary & FOH Team (300–2,500)</option>
+                      <option value="mega">Multi-Campus Broadcast (2,500–50,000+)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <label className="flex cursor-pointer items-center gap-2 rounded border border-[#1a2230] bg-[#0b0e14] px-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={requireLanAuth}
+                    onChange={(e) => setRequireLanAuth(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-sky-500"
+                  />
+                  <Lock className="h-3.5 w-3.5 text-amber-400" />
+                  <span className="text-slate-200">
+                    Require Operator PIN sign-in to unlock dashboard & LAN stations
+                  </span>
+                </label>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {orgStatus ? (
+                    <span className="text-[11px] text-emerald-300">{orgStatus}</span>
+                  ) : (
+                    <span className="text-[11px] text-slate-500">
+                      Changes broadcast immediately to all connected consoles.
+                    </span>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void saveOrg(false)}
+                      className="rounded border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 font-semibold text-sky-200 hover:bg-sky-500/25"
+                    >
+                      Save Settings
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void saveOrg(true)}
+                      className="rounded border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                    >
+                      Save & Apply Tier Preset
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Operators & Station PINs */}
+              <div className="space-y-3 rounded-lg border border-[#18202c] bg-[#080b10] p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Users className="h-4 w-4 text-sky-400" />
+                    <h3 className="font-bold uppercase tracking-wider text-slate-100">
+                      Operator Accounts & Station PINs
+                    </h3>
+                  </div>
+                  <span className="font-mono text-[10px] text-slate-500">
+                    Default PINs: admin 1234 · foh 2222 · td 3333 · stage 0000
+                  </span>
+                </div>
+
+                {opError && (
+                  <div className="rounded border border-red-500/40 bg-red-950/40 px-3 py-1.5 text-red-200">
+                    {opError}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  {snapshot.operators.map((op) => (
+                    <div
+                      key={op.id}
+                      className="flex items-center justify-between rounded border border-[#1a2230] bg-[#0b0e14] px-3 py-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-slate-100">{op.displayName}</span>
+                        <span className="font-mono text-[10px] text-slate-400">@{op.username}</span>
+                        <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-sky-300">
+                          {op.role}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          Scope: {op.campusScope}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => startEditOperator(op)}
+                          className="rounded border border-[#232d3d] p-1 text-slate-400 hover:border-sky-500/40 hover:text-sky-200"
+                          title="Edit operator / reset PIN"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteOperator(op.id)}
+                          className="rounded border border-[#232d3d] p-1 text-slate-400 hover:border-red-500/40 hover:text-red-300"
+                          title="Delete operator"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => void saveOperator(e)}
+                  className="grid grid-cols-1 gap-2 rounded border border-[#1a2230] bg-[#0b0e14] p-2.5 sm:grid-cols-6"
+                >
+                  <input
+                    type="text"
+                    placeholder="username"
+                    value={opUsername}
+                    onChange={(e) => setOpUsername(e.target.value)}
+                    disabled={Boolean(opEditId)}
+                    className="rounded border border-[#1e2633] bg-[#080b10] px-2 py-1 text-slate-100 disabled:opacity-60"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Display Name"
+                    value={opDisplayName}
+                    onChange={(e) => setOpDisplayName(e.target.value)}
+                    className="rounded border border-[#1e2633] bg-[#080b10] px-2 py-1 text-slate-100"
+                  />
+                  <select
+                    value={opRole}
+                    onChange={(e) => setOpRole(e.target.value as OperatorRole)}
+                    className="rounded border border-[#1e2633] bg-[#080b10] px-2 py-1 text-slate-200"
+                  >
+                    <option value="admin">Admin</option>
+                    <option value="operator">Operator (FOH/TD)</option>
+                    <option value="audio">Audio Engineer</option>
+                    <option value="display">Stage Display</option>
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Campus (all)"
+                    value={opCampusScope}
+                    onChange={(e) => setOpCampusScope(e.target.value)}
+                    className="rounded border border-[#1e2633] bg-[#080b10] px-2 py-1 text-slate-100"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    placeholder={opEditId ? 'New PIN (optional)' : 'PIN (e.g. 4321)'}
+                    value={opPin}
+                    onChange={(e) => setOpPin(e.target.value)}
+                    className="rounded border border-[#1e2633] bg-[#080b10] px-2 py-1 font-mono text-slate-100"
+                  />
+                  <div className="flex gap-1">
+                    <button
+                      type="submit"
+                      className="flex-1 rounded bg-emerald-500/20 px-2 py-1 font-semibold text-emerald-200 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30"
+                    >
+                      {opEditId ? 'Update' : 'Add'}
+                    </button>
+                    {opEditId && (
+                      <button
+                        type="button"
+                        onClick={resetOpForm}
+                        className="rounded border border-[#232d3d] px-2 py-1 text-slate-400 hover:text-slate-200"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
           {tab === 'show' &&
             INTEGRATION_GUIDES.filter((g) => g.category === 'show').map((guide) => (
               <IntegrationConfigCard

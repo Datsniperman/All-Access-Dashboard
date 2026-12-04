@@ -26,7 +26,6 @@ enum SidecarCommand {
     ListDevices,
     ListMidi,
     StartCapture {
-        #[allow(dead_code)]
         device_id: String,
         sample_rate: u32,
         buffer_size: u32,
@@ -121,15 +120,40 @@ impl CaptureSession {
     }
 }
 
+fn find_wasapi_device(host: &cpal::Host, device_id: &str) -> Option<cpal::Device> {
+    if !device_id.is_empty() && device_id != "default-wasapi-in" {
+        let parts: Vec<&str> = device_id.split(':').collect();
+        if let Ok(devs) = host.input_devices() {
+            let list: Vec<cpal::Device> = devs.collect();
+            if parts.len() >= 2 {
+                if let Ok(idx) = parts[1].parse::<usize>() {
+                    if let Some(d) = list.get(idx) {
+                        return Some(d.clone());
+                    }
+                }
+            }
+            let needle = device_id.to_lowercase();
+            if let Some(d) = list.into_iter().find(|d| {
+                d.name()
+                    .map(|n| n.to_lowercase().contains(&needle))
+                    .unwrap_or(false)
+            }) {
+                return Some(d);
+            }
+        }
+    }
+    host.default_input_device()
+}
+
 fn start_wasapi_capture(
+    device_id: &str,
     requested_sr: u32,
     buffer_size: u32,
     smoothing_arc: Arc<Mutex<String>>,
 ) -> Result<CaptureSession, String> {
     let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or_else(|| "No default Windows WASAPI input device found".to_string())?;
+    let device = find_wasapi_device(&host, device_id)
+        .ok_or_else(|| "No Windows WASAPI input device found".to_string())?;
     let dev_name = device
         .name()
         .unwrap_or_else(|_| "Default WASAPI Input".to_string());
@@ -138,6 +162,7 @@ fn start_wasapi_capture(
         .default_input_config()
         .map_err(|e| format!("Failed to query WASAPI input config: {e}"))?;
     let channels = default_cfg.channels().max(1);
+    let tracked_ch = (channels as usize).min(8);
     let sample_rate = default_cfg.sample_rate().0.max(requested_sr.min(48_000));
 
     let stream_cfg = cpal::StreamConfig {
@@ -146,8 +171,8 @@ fn start_wasapi_capture(
         buffer_size: cpal::BufferSize::Default,
     };
 
-    // Lock-free SPSC ring buffer between real-time audio callback and DSP thread
-    let (mut producer, mut consumer) = RingBuffer::<f32>::new(sample_rate as usize * 2);
+    // Lock-free SPSC ring buffer storing interleaved samples across `tracked_ch`
+    let (mut producer, mut consumer) = RingBuffer::<f32>::new(sample_rate as usize * tracked_ch * 2);
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop_flag);
 
@@ -157,9 +182,10 @@ fn start_wasapi_capture(
             let stream = match device.build_input_stream(
                 &stream_cfg,
                 move |data: &[f32], _| {
-                    // Zero-allocation real-time audio callback: push ch0 samples into lock-free ring
                     for frame in data.chunks(channels as usize) {
-                        let _ = producer.push(frame[0]);
+                        for ch_i in 0..tracked_ch {
+                            let _ = producer.push(frame[ch_i]);
+                        }
                     }
                 },
                 |err| {
@@ -183,46 +209,81 @@ fn start_wasapi_capture(
                 return;
             }
 
-            let mut spl = SplState::new();
+            let mut spl_states: Vec<SplState> = (0..tracked_ch).map(|_| SplState::new()).collect();
             let mut fft_window: Vec<f32> = Vec::with_capacity(2048);
 
             while !stop_worker.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(50));
-                let mut sum_sq = 0.0_f64;
-                let mut peak = 0.0_f32;
-                let mut count = 0_usize;
+                let mut sum_sq = vec![0.0_f64; tracked_ch];
+                let mut peaks = vec![0.0_f32; tracked_ch];
+                let mut frames = 0_usize;
 
-                while let Ok(sample) = consumer.pop() {
-                    let abs = sample.abs();
-                    if abs > peak {
-                        peak = abs;
+                'drain: loop {
+                    if consumer.slots() < tracked_ch {
+                        break 'drain;
                     }
-                    sum_sq += (sample as f64) * (sample as f64);
-                    count += 1;
-
-                    fft_window.push(sample);
-                    if fft_window.len() > 2048 {
-                        let drain = fft_window.len() - 2048;
-                        fft_window.drain(0..drain);
+                    for ch_i in 0..tracked_ch {
+                        let Ok(sample) = consumer.pop() else {
+                            break 'drain;
+                        };
+                        let abs = sample.abs();
+                        if abs > peaks[ch_i] {
+                            peaks[ch_i] = abs;
+                        }
+                        sum_sq[ch_i] += (sample as f64) * (sample as f64);
+                        if ch_i == 0 {
+                            fft_window.push(sample);
+                            if fft_window.len() > 2048 {
+                                let drain = fft_window.len() - 2048;
+                                fft_window.drain(0..drain);
+                            }
+                        }
                     }
+                    frames += 1;
                 }
 
-                if count == 0 {
+                if frames == 0 {
                     continue;
                 }
 
-                let mean_sq = (sum_sq / (count as f64)).max(1e-12);
-                let rms_dbfs = (10.0 * mean_sq.log10()).clamp(-96.0, 0.0);
-                let peak_dbfs = (20.0 * (peak.max(1e-6) as f64).log10()).clamp(-96.0, 0.0);
-                let (power_a, power_c) = if fft_window.len() >= 256 {
-                    compute_weighted_powers(&fft_window, sample_rate)
-                } else {
-                    (mean_sq, mean_sq)
-                };
-                let (fast_dba, slow_dba, impulse_dba, leq_dba) =
-                    spl.push_block(power_a, (count as f64) / (sample_rate as f64), 94.0);
-                let spl_dbc = 10.0 * power_c.log10() + 94.0;
-                let spl_dbz = 10.0 * mean_sq.log10() + 94.0;
+                let block_dur = (frames as f64) / (sample_rate as f64);
+                let mut channel_meters = Vec::with_capacity(tracked_ch);
+                for ch_i in 0..tracked_ch {
+                    let mean_sq = (sum_sq[ch_i] / (frames as f64)).max(1e-12);
+                    let rms_dbfs = (10.0 * mean_sq.log10()).clamp(-96.0, 0.0);
+                    let peak_dbfs = (20.0 * (peaks[ch_i].max(1e-6) as f64).log10()).clamp(-96.0, 0.0);
+                    let (power_a, power_c) = if ch_i == 0 && fft_window.len() >= 256 {
+                        compute_weighted_powers(&fft_window, sample_rate)
+                    } else {
+                        (mean_sq, mean_sq)
+                    };
+                    let (fast_dba, slow_dba, impulse_dba, leq_dba) =
+                        spl_states[ch_i].push_block(power_a, block_dur, 94.0);
+                    let spl_dbc = 10.0 * power_c.log10() + 94.0;
+                    let spl_dbz = 10.0 * mean_sq.log10() + 94.0;
+
+                    let route_id = match ch_i {
+                        0 => "route-spl-1".to_string(),
+                        1 => "route-bcast-1".to_string(),
+                        3 => "route-comms-1".to_string(),
+                        _ => format!("route-ch-{}", ch_i + 1),
+                    };
+
+                    channel_meters.push(ChannelMeterOut {
+                        route_id,
+                        channel_index: ch_i as u16,
+                        rms_dbfs: (rms_dbfs * 10.0).round() / 10.0,
+                        peak_dbfs: (peak_dbfs * 10.0).round() / 10.0,
+                        spl_dba: (fast_dba * 10.0).round() / 10.0,
+                        spl_dbc: (spl_dbc * 10.0).round() / 10.0,
+                        spl_dbz: (spl_dbz * 10.0).round() / 10.0,
+                        spl_fast_dba: (fast_dba * 10.0).round() / 10.0,
+                        spl_slow_dba: (slow_dba * 10.0).round() / 10.0,
+                        spl_impulse_dba: (impulse_dba * 10.0).round() / 10.0,
+                        leq_dba: (leq_dba * 10.0).round() / 10.0,
+                        clipping: peaks[ch_i] >= 0.98,
+                    });
+                }
 
                 emit_event(&SidecarEvent::Meters {
                     frame: MetersFrameOut {
@@ -231,20 +292,7 @@ fn start_wasapi_capture(
                         active_device_name: Some(dev_name.clone()),
                         sample_rate,
                         buffer_size,
-                        channels: vec![ChannelMeterOut {
-                            route_id: "route-spl-1".to_string(),
-                            channel_index: 0,
-                            rms_dbfs: (rms_dbfs * 10.0).round() / 10.0,
-                            peak_dbfs: (peak_dbfs * 10.0).round() / 10.0,
-                            spl_dba: (fast_dba * 10.0).round() / 10.0,
-                            spl_dbc: (spl_dbc * 10.0).round() / 10.0,
-                            spl_dbz: (spl_dbz * 10.0).round() / 10.0,
-                            spl_fast_dba: (fast_dba * 10.0).round() / 10.0,
-                            spl_slow_dba: (slow_dba * 10.0).round() / 10.0,
-                            spl_impulse_dba: (impulse_dba * 10.0).round() / 10.0,
-                            leq_dba: (leq_dba * 10.0).round() / 10.0,
-                            clipping: peak >= 0.98,
-                        }],
+                        channels: channel_meters,
                     },
                 });
 
@@ -340,14 +388,14 @@ fn main() {
                 });
             }
             Ok(SidecarCommand::StartCapture {
-                device_id: _,
+                device_id,
                 sample_rate,
                 buffer_size,
             }) => {
                 if let Some(mut prev) = capture.take() {
                     prev.stop();
                 }
-                match start_wasapi_capture(sample_rate, buffer_size, Arc::clone(&smoothing)) {
+                match start_wasapi_capture(&device_id, sample_rate, buffer_size, Arc::clone(&smoothing)) {
                     Ok(session) => capture = Some(session),
                     Err(message) => emit_event(&SidecarEvent::Error { message }),
                 }

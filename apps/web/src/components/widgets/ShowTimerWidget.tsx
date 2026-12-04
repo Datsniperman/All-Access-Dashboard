@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import {
+  Megaphone,
   Pause,
   Play,
   RotateCcw,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import {
   computeTimerMetrics,
@@ -14,6 +16,7 @@ import {
   type Room,
   type RoomTimerState,
   type ServiceItem,
+  type StageMessage,
   type TimerAction,
   type TimerAlertLevel,
 } from '@all-access/protocol';
@@ -23,7 +26,10 @@ interface ShowTimerWidgetProps {
   timer?: RoomTimerState;
   items: ServiceItem[];
   nowMs: number;
+  stageMessage?: StageMessage | null;
   onCommand: (roomId: string, action: TimerAction) => void;
+  onOpenStageMessage?: () => void;
+  onClearStageMessage?: (roomId: string) => void;
 }
 
 const ALERT_STYLES: Record<
@@ -61,7 +67,10 @@ export function ShowTimerWidget({
   timer,
   items,
   nowMs,
+  stageMessage,
   onCommand,
+  onOpenStageMessage,
+  onClearStageMessage,
 }: ShowTimerWidgetProps) {
   const [showThresholds, setShowThresholds] = useState(false);
 
@@ -107,15 +116,58 @@ export function ShowTimerWidget({
           </h3>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowThresholds((v) => !v)}
-          className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-400 hover:border-slate-600 hover:text-slate-200"
-          title="Configure alert thresholds"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {onOpenStageMessage && (
+            <button
+              type="button"
+              onClick={onOpenStageMessage}
+              className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2 py-1 text-[10px] font-medium text-sky-300 hover:border-sky-500/40 hover:bg-sky-500/10"
+              title="Send flash or info message to stage confidence view"
+            >
+              <Megaphone className="h-3 w-3" /> Stage Msg
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowThresholds((v) => !v)}
+            className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+            title="Configure alert thresholds"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
+
+      {stageMessage && stageMessage.text.trim().length > 0 && (
+        <div
+          className={`flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs ${
+            stageMessage.flash ? 'animate-pulse' : ''
+          } ${
+            stageMessage.level === 'urgent'
+              ? 'border-red-500/70 bg-red-950/60 text-red-100'
+              : stageMessage.level === 'warn'
+                ? 'border-amber-500/60 bg-amber-950/50 text-amber-100'
+                : 'border-sky-500/50 bg-sky-950/40 text-sky-100'
+          }`}
+        >
+          <div className="min-w-0">
+            <span className="mr-1.5 font-mono text-[10px] font-bold uppercase opacity-80">
+              STAGE ({stageMessage.sentBy}):
+            </span>
+            <span className="font-semibold">{stageMessage.text}</span>
+          </div>
+          {onClearStageMessage && (
+            <button
+              type="button"
+              onClick={() => onClearStageMessage(room.id)}
+              className="shrink-0 rounded p-0.5 text-slate-300 hover:bg-black/30 hover:text-white"
+              title="Clear stage message"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {showThresholds && (
         <div className="flex flex-wrap items-center gap-3 rounded border border-[#1e2633] bg-[#080b10] px-2.5 py-2 text-[11px]">

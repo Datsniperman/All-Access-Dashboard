@@ -1,21 +1,30 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
+  CheckCircle2,
   Download,
+  KeyRound,
+  LayoutDashboard,
   Lock,
+  LogOut,
   Maximize2,
+  Megaphone,
   Minimize2,
+  Monitor,
   Plus,
   Puzzle,
   Radio,
   Save,
   Settings,
+  ShieldAlert,
   Unlock,
   Upload,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
-import type { WidgetInstance, WidgetType } from '@all-access/protocol';
+import type { OrganizationScale, WidgetInstance, WidgetType } from '@all-access/protocol';
 import { useDashboardState } from './hooks/useDashboardState';
 import { useSyncedClock } from './hooks/useSyncedClock';
 import { DashboardGrid } from './components/DashboardGrid';
@@ -23,6 +32,10 @@ import { AnalyticsModal } from './components/AnalyticsModal';
 import { PluginsModal } from './components/PluginsModal';
 import { SetupWizardModal } from './components/SetupWizardModal';
 import { SettingsModal } from './components/SettingsModal';
+import { StageConfidenceView } from './components/StageConfidenceView';
+import { OperatorAuthModal } from './components/OperatorAuthModal';
+import { StageMessageModal } from './components/StageMessageModal';
+import { SavePresetModal } from './components/SavePresetModal';
 
 const WIDGET_CATALOG: Array<{
   type: WidgetType;
@@ -50,6 +63,21 @@ const WIDGET_CATALOG: Array<{
   { type: 'system-status', label: 'System & LAN Displays', description: 'Server uptime, connected LAN screens, and display URLs.', defaultW: 4, defaultH: 5, roomScoped: false },
 ];
 
+const SCALE_BADGES: Record<OrganizationScale, { label: string; style: string }> = {
+  small: {
+    label: '50–300',
+    style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+  },
+  medium: {
+    label: '300–2.5K',
+    style: 'border-sky-500/30 bg-sky-500/10 text-sky-300',
+  },
+  mega: {
+    label: '2.5K–50K+',
+    style: 'border-purple-500/30 bg-purple-500/10 text-purple-300',
+  },
+};
+
 export function App() {
   const {
     snapshot,
@@ -57,9 +85,15 @@ export function App() {
     clockOffsetMs,
     selectedRoomId,
     setSelectedRoomId,
+    currentOperator,
+    authChecked,
+    loginOperator,
+    logoutOperator,
     lastError,
     clearError,
     sendTimerCommand,
+    sendStageMessage,
+    clearStageMessage,
     activatePreset,
     saveLayout,
     togglePresetLock,
@@ -74,27 +108,113 @@ export function App() {
     sendShowCommand,
   } = useDashboardState();
 
+  const initialQuery = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      mode: params.get('mode') === 'stage' ? ('stage' as const) : ('console' as const),
+      readonly: params.get('readonly') === '1',
+      room: params.get('room'),
+      preset: params.get('preset'),
+    };
+  }, []);
+
   const nowMs = useSyncedClock(clockOffsetMs, 100);
+  const [viewMode, setViewMode] = useState<'console' | 'stage'>(initialQuery.mode);
+  const [urlParamsApplied, setUrlParamsApplied] = useState(false);
+
   const [showAddModal, setShowAddModal] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [showPlugins, setShowPlugins] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showStageMessageModal, setShowStageMessageModal] = useState(false);
+  const [showSavePresetModal, setShowSavePresetModal] = useState(false);
   const [wizardAutoChecked, setWizardAutoChecked] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [toast, setToast] = useState<{ kind: 'info' | 'error'; message: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (snapshot && !wizardAutoChecked) {
       setWizardAutoChecked(true);
-      if (!snapshot.setupCompleted) {
+      if (!snapshot.setupCompleted && initialQuery.mode !== 'stage') {
         setShowWizard(true);
       }
     }
-  }, [snapshot, wizardAutoChecked]);
+  }, [snapshot, wizardAutoChecked, initialQuery.mode]);
 
-  const activePreset = snapshot?.presets.find((p) => p.id === snapshot.activePresetId) ??
-    snapshot?.presets[0];
+  useEffect(() => {
+    if (!snapshot || urlParamsApplied) return;
+    setUrlParamsApplied(true);
+    if (initialQuery.room && snapshot.rooms.some((r) => r.id === initialQuery.room)) {
+      setSelectedRoomId(initialQuery.room);
+    }
+    if (initialQuery.preset && snapshot.presets.some((p) => p.id === initialQuery.preset)) {
+      activatePreset(initialQuery.preset);
+    }
+  }, [snapshot, urlParamsApplied, initialQuery, setSelectedRoomId, activatePreset]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const activePreset =
+    snapshot?.presets.find((p) => p.id === snapshot.activePresetId) ?? snapshot?.presets[0];
+
+  const authGateRequired = Boolean(
+    authChecked &&
+      snapshot?.orgSettings.requireLanAuth &&
+      !currentOperator &&
+      !(viewMode === 'stage' && initialQuery.readonly),
+  );
+
+  const anyModalOpen =
+    showAddModal ||
+    showAnalytics ||
+    showPlugins ||
+    showSettings ||
+    showWizard ||
+    showAuthModal ||
+    showStageMessageModal ||
+    showSavePresetModal ||
+    authGateRequired;
+
+  // Live production keyboard transport shortcuts (Space = Start/Pause, ArrowLeft/Right = Prev/Next cue)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (anyModalOpen || viewMode === 'stage' || !snapshot) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        const timer = snapshot.timersByRoom[selectedRoomId];
+        sendTimerCommand(selectedRoomId, {
+          action: timer?.status === 'running' ? 'pause' : 'start',
+        });
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        sendTimerCommand(selectedRoomId, { action: 'next_item' });
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        sendTimerCommand(selectedRoomId, { action: 'prev_item' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [anyModalOpen, viewMode, snapshot, selectedRoomId, sendTimerCommand]);
 
   const toggleFullscreen = async () => {
     try {
@@ -106,7 +226,7 @@ export function App() {
         setIsFullscreen(false);
       }
     } catch {
-      // Ignore
+      // Ignore fullscreen rejection in restricted embeds
     }
   };
 
@@ -142,6 +262,7 @@ export function App() {
     a.download = `${activePreset.id}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    setToast({ kind: 'info', message: `Exported preset "${activePreset.name}".` });
   };
 
   const handleImportPreset = async (file: File) => {
@@ -163,22 +284,13 @@ export function App() {
         roomScope: parsed.roomScope ?? 'single',
         widgets: parsed.widgets,
       });
+      setToast({ kind: 'info', message: `Imported preset "${parsed.name}".` });
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to import preset');
+      setToast({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Failed to import preset',
+      });
     }
-  };
-
-  const handleSaveAsNewPreset = async () => {
-    if (!activePreset) return;
-    const name = window.prompt('New Preset Name:', `${activePreset.name} Copy`);
-    if (!name || !name.trim()) return;
-    await createPreset({
-      name: name.trim(),
-      role: activePreset.role,
-      description: activePreset.description,
-      roomScope: activePreset.roomScope,
-      widgets: activePreset.widgets,
-    });
   };
 
   if (!snapshot || !activePreset) {
@@ -192,148 +304,314 @@ export function App() {
     );
   }
 
+  const activeRoom = snapshot.rooms.find((r) => r.id === selectedRoomId) ?? snapshot.rooms[0];
+  const activeTimer = snapshot.timersByRoom[selectedRoomId];
+  const activeItems = snapshot.serviceItemsByRoom[selectedRoomId] ?? [];
+  const activeStageMessage = snapshot.stageMessagesByRoom[selectedRoomId] ?? null;
+  const scaleBadge = SCALE_BADGES[snapshot.orgSettings.scaleTier];
+  const criticalAlerts = snapshot.alerts.filter((a) => a.severity === 'crit');
+  const firstAlert = criticalAlerts[0] ?? snapshot.alerts[0] ?? null;
+
+  if (viewMode === 'stage' && !authGateRequired) {
+    return (
+      <>
+        <StageConfidenceView
+          room={activeRoom}
+          timer={activeTimer}
+          items={activeItems}
+          stageMessage={activeStageMessage}
+          nowMs={nowMs}
+          readOnly={initialQuery.readonly}
+          onExitStageView={initialQuery.readonly ? undefined : () => setViewMode('console')}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-[#050608] text-slate-100">
-      <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-[#18202c] bg-[#080b10]/95 px-3 py-2 backdrop-blur">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded border border-sky-500/40 bg-sky-500/15 font-mono text-xs font-bold text-sky-300">
-              AA
+      <header className="sticky top-0 z-30 border-b border-[#18202c] bg-[#080b10]/95 backdrop-blur">
+        {/* Command Row 1: Identity, Scale, Room, View Switcher & Operator Session */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#121822] px-3 py-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded border border-sky-500/40 bg-sky-500/15 font-mono text-xs font-bold text-sky-300">
+                AA
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold tracking-wider text-slate-100">
+                    {snapshot.orgSettings.organizationName}
+                  </span>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${scaleBadge.style}`}
+                    title="Organization Production Scale Tier"
+                  >
+                    {scaleBadge.label}
+                  </span>
+                </div>
+                <div className="font-mono text-[10px] text-slate-500">
+                  ALL ACCESS SHOW CONTROL · v{snapshot.health.serverVersion}
+                </div>
+              </div>
             </div>
-            <div>
-              <div className="text-xs font-bold tracking-wider text-slate-100">ALL ACCESS</div>
-              <div className="font-mono text-[10px] text-slate-500">WINDOWS SHOW CONTROL</div>
+
+            <div
+              className={`flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                connectionState === 'connected'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              }`}
+            >
+              {connectionState === 'connected' ? (
+                <Wifi className="h-3 w-3" />
+              ) : (
+                <WifiOff className="h-3 w-3" />
+              )}
+              {connectionState === 'connected' ? 'LIVE BUS' : 'RECONNECTING'}
             </div>
+
+            <select
+              value={selectedRoomId}
+              onChange={(e) => setSelectedRoomId(e.target.value)}
+              className="rounded border border-[#1e2633] bg-[#0e131b] px-2 py-1 text-xs font-medium text-slate-200 focus:border-sky-500 focus:outline-none"
+            >
+              {snapshot.rooms.map((room) => (
+                <option key={room.id} value={room.id}>
+                  {room.name} ({room.campus})
+                </option>
+              ))}
+            </select>
           </div>
 
-          <div
-            className={`flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[10px] font-semibold ${
-              connectionState === 'connected'
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-            }`}
-          >
-            {connectionState === 'connected' ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-            {connectionState === 'connected' ? 'LIVE BUS' : 'RECONNECTING'}
-          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Console / Stage View Mode Switcher */}
+            <div className="flex rounded border border-[#1e2633] bg-[#0b0e14] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setViewMode('console')}
+                className={`flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
+                  viewMode === 'console'
+                    ? 'bg-sky-500/20 text-sky-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <LayoutDashboard className="h-3 w-3" /> Console
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('stage')}
+                className="flex items-center gap-1 rounded px-2 py-0.5 font-medium text-slate-400 hover:text-slate-200"
+                title="Switch to full-screen Stage Confidence Clock view"
+              >
+                <Monitor className="h-3 w-3" /> Stage View
+              </button>
+            </div>
 
-          <select
-            value={selectedRoomId}
-            onChange={(e) => setSelectedRoomId(e.target.value)}
-            className="rounded border border-[#1e2633] bg-[#0e131b] px-2 py-1 text-xs font-medium text-slate-200 focus:border-sky-500 focus:outline-none"
-          >
-            {snapshot.rooms.map((room) => (
-              <option key={room.id} value={room.id}>
-                {room.name} ({room.campus})
-              </option>
-            ))}
-          </select>
+            {/* Stage Message Trigger */}
+            <button
+              type="button"
+              onClick={() => setShowStageMessageModal(true)}
+              className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
+                activeStageMessage?.text
+                  ? 'border-amber-500/50 bg-amber-500/20 text-amber-200'
+                  : 'border-[#1e2633] bg-[#111620] text-sky-300 hover:bg-[#1a2230]'
+              }`}
+              title="Send flash or info alert to stage confidence screens"
+            >
+              <Megaphone className="h-3.5 w-3.5" />
+              Stage Msg
+            </button>
+
+            {/* Operator Session Pill */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setShowAuthModal(true)}
+                className="flex items-center gap-1.5 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs text-slate-200 hover:border-sky-500/40"
+                title="Switch operator or unlock with PIN"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-sky-400" />
+                {currentOperator ? (
+                  <>
+                    <span className="font-semibold">{currentOperator.displayName}</span>
+                    <span className="rounded bg-sky-500/15 px-1 font-mono text-[9px] uppercase text-sky-300">
+                      {currentOperator.role}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-slate-400">Station Sign In</span>
+                )}
+              </button>
+              {currentOperator && (
+                <button
+                  type="button"
+                  onClick={() => void logoutOperator()}
+                  className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-400 hover:text-red-300"
+                  title="Sign out operator"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
+              title="Toggle fullscreen"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            value={activePreset.id}
-            onChange={(e) => activatePreset(e.target.value)}
-            className="rounded border border-[#1e2633] bg-[#0e131b] px-2.5 py-1 text-xs font-semibold text-sky-200 focus:border-sky-500 focus:outline-none"
-          >
-            {snapshot.presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                Preset: {p.name}
-              </option>
-            ))}
-          </select>
+        {/* Command Row 2: Station Presets, Live Alerts Strip & Tools */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value={activePreset.id}
+              onChange={(e) => activatePreset(e.target.value)}
+              className="rounded border border-[#1e2633] bg-[#0e131b] px-2.5 py-1 text-xs font-semibold text-sky-200 focus:border-sky-500 focus:outline-none"
+            >
+              {snapshot.presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Preset: {p.name}
+                </option>
+              ))}
+            </select>
 
-          <button
-            type="button"
-            onClick={() => setShowAnalytics(true)}
-            className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-[#1a2230]"
-          >
-            <BarChart3 className="h-3.5 w-3.5" /> Reports
-          </button>
+            <button
+              type="button"
+              onClick={() => togglePresetLock(activePreset.id, !activePreset.isLocked)}
+              className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${
+                activePreset.isLocked
+                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                  : 'border-[#1e2633] bg-[#111620] text-slate-300 hover:bg-[#1a2230]'
+              }`}
+            >
+              {activePreset.isLocked ? (
+                <>
+                  <Lock className="h-3.5 w-3.5" /> Locked
+                </>
+              ) : (
+                <>
+                  <Unlock className="h-3.5 w-3.5" /> Unlocked
+                </>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setShowPlugins(true)}
-            className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs font-medium text-purple-300 hover:bg-[#1a2230]"
-          >
-            <Puzzle className="h-3.5 w-3.5" /> Plugins ({snapshot.plugins.length})
-          </button>
+            <button
+              type="button"
+              disabled={activePreset.isLocked}
+              onClick={() => setShowAddModal(true)}
+              className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Widget
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setShowSettings(true)}
-            className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-[#1a2230]"
-            title="Open Settings & Integration Links"
-          >
-            <Settings className="h-3.5 w-3.5" /> Settings
-          </button>
+            <button
+              type="button"
+              onClick={() => setShowSavePresetModal(true)}
+              className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
+              title="Save layout as new preset"
+            >
+              <Save className="h-3.5 w-3.5" />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => togglePresetLock(activePreset.id, !activePreset.isLocked)}
-            className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
-              activePreset.isLocked
-                ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-                : 'border-[#1e2633] bg-[#111620] text-slate-300 hover:bg-[#1a2230]'
-            }`}
-          >
-            {activePreset.isLocked ? <><Lock className="h-3.5 w-3.5" /> Locked</> : <><Unlock className="h-3.5 w-3.5" /> Unlocked</>}
-          </button>
+            <button
+              type="button"
+              onClick={handleExportPreset}
+              className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
+              title="Export preset JSON"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
 
-          <button
-            type="button"
-            disabled={activePreset.isLocked}
-            onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add Widget
-          </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
+              title="Import preset JSON"
+            >
+              <Upload className="h-3.5 w-3.5" />
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleImportPreset(file);
+                e.target.value = '';
+              }}
+            />
+          </div>
 
-          <button
-            type="button"
-            onClick={handleSaveAsNewPreset}
-            className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
-            title="Save as new preset"
-          >
-            <Save className="h-3.5 w-3.5" />
-          </button>
+          {/* Live Alerts Telemetry Strip */}
+          <div className="flex min-w-0 flex-1 items-center justify-center px-2">
+            {firstAlert ? (
+              <div
+                className={`flex max-w-full items-center gap-2 rounded border px-2.5 py-0.5 font-mono text-[10px] ${
+                  firstAlert.severity === 'crit'
+                    ? 'border-red-500/50 bg-red-950/50 text-red-200'
+                    : 'border-amber-500/40 bg-amber-950/40 text-amber-200'
+                }`}
+                title={snapshot.alerts.map((a) => `${a.source}: ${a.message}`).join(' | ')}
+              >
+                {firstAlert.severity === 'crit' ? (
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                )}
+                <span className="truncate">
+                  [{firstAlert.source}] {firstAlert.message}
+                </span>
+                {snapshot.alerts.length > 1 && (
+                  <span className="shrink-0 rounded bg-black/40 px-1 font-bold">
+                    +{snapshot.alerts.length - 1}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="hidden items-center gap-1.5 rounded border border-emerald-500/20 bg-emerald-950/20 px-2.5 py-0.5 font-mono text-[10px] text-emerald-300/90 md:flex">
+                <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                ALL TELEMETRY NOMINAL · SPACE PLAY/PAUSE · ←/→ CUE
+              </div>
+            )}
+          </div>
 
-          <button
-            type="button"
-            onClick={handleExportPreset}
-            className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
-            title="Export preset JSON"
-          >
-            <Download className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowAnalytics(true)}
+              className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-[#1a2230]"
+            >
+              <BarChart3 className="h-3.5 w-3.5" /> Reports
+            </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
-            title="Import preset JSON"
-          >
-            <Upload className="h-3.5 w-3.5" />
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleImportPreset(file);
-              e.target.value = '';
-            }}
-          />
+            <button
+              type="button"
+              onClick={() => setShowPlugins(true)}
+              className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs font-medium text-purple-300 hover:bg-[#1a2230]"
+            >
+              <Puzzle className="h-3.5 w-3.5" /> Plugins ({snapshot.plugins.length})
+            </button>
 
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
-          >
-            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-[#1a2230]"
+              title="Open Settings, Scale Tier, Operators & Integration Links"
+            >
+              <Settings className="h-3.5 w-3.5" /> Settings
+            </button>
+          </div>
         </div>
       </header>
 
@@ -342,6 +620,21 @@ export function App() {
           <span>{lastError}</span>
           <button type="button" onClick={clearError} className="font-mono underline">
             Dismiss
+          </button>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          className={`fixed bottom-4 right-4 z-50 flex items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs shadow-xl ${
+            toast.kind === 'error'
+              ? 'border-red-500/50 bg-red-950/90 text-red-100'
+              : 'border-emerald-500/40 bg-[#0b1512]/95 text-emerald-100'
+          }`}
+        >
+          <span>{toast.message}</span>
+          <button type="button" onClick={() => setToast(null)} className="text-slate-400 hover:text-white">
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
@@ -363,6 +656,8 @@ export function App() {
           onSaveAudioRoute={setAudioRoute}
           onChangeRtaSmoothing={setRtaSmoothing}
           onShowCommand={sendShowCommand}
+          onOpenStageMessage={() => setShowStageMessageModal(true)}
+          onClearStageMessage={clearStageMessage}
         />
       </main>
 
@@ -426,6 +721,44 @@ export function App() {
           onActivatePreset={activatePreset}
           onSaveAudioRoute={setAudioRoute}
           onClose={() => setShowWizard(false)}
+        />
+      )}
+
+      {showStageMessageModal && (
+        <StageMessageModal
+          rooms={snapshot.rooms}
+          selectedRoomId={selectedRoomId}
+          currentMessages={snapshot.stageMessagesByRoom}
+          senderName={currentOperator?.displayName ?? 'FOH'}
+          onSend={sendStageMessage}
+          onClear={clearStageMessage}
+          onClose={() => setShowStageMessageModal(false)}
+        />
+      )}
+
+      {showSavePresetModal && (
+        <SavePresetModal
+          defaultName={`${activePreset.name} Copy`}
+          onConfirm={async (name) => {
+            await createPreset({
+              name,
+              role: activePreset.role,
+              description: activePreset.description,
+              roomScope: activePreset.roomScope,
+              widgets: activePreset.widgets,
+            });
+            setToast({ kind: 'info', message: `Saved new preset "${name}".` });
+          }}
+          onClose={() => setShowSavePresetModal(false)}
+        />
+      )}
+
+      {(authGateRequired || showAuthModal) && (
+        <OperatorAuthModal
+          operators={snapshot.operators}
+          required={authGateRequired}
+          onLogin={loginOperator}
+          onClose={authGateRequired ? undefined : () => setShowAuthModal(false)}
         />
       )}
     </div>

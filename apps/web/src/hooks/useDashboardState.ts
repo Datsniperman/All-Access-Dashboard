@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AudioRouteConfig,
   DashboardPreset,
+  OperatorAccount,
   RtaSmoothing,
   SystemSnapshot,
   TimerAction,
@@ -11,16 +12,43 @@ import type {
 } from '@all-access/protocol';
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting';
+const TOKEN_STORAGE_KEY = 'all_access_op_token';
 
 export function useDashboardState() {
   const [snapshot, setSnapshot] = useState<SystemSnapshot | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
-  const [selectedRoomId, setSelectedRoomId] = useState<string>('main-auditorium');
+  const [selectedRoomId, setSelectedRoomId] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('room') || 'main-auditorium';
+  });
+  const [currentOperator, setCurrentOperator] = useState<OperatorAccount | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+
+  const refreshMe = useCallback(async () => {
+    const token = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    try {
+      const res = await fetch('/api/auth/me', {
+        headers: token ? { 'x-operator-token': token } : {},
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { operator: OperatorAccount | null };
+        setCurrentOperator(data.operator);
+      }
+    } catch {
+      // Ignore network glitch
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMe();
+  }, [refreshMe]);
 
   useEffect(() => {
     let unmounted = false;
@@ -83,6 +111,20 @@ export function useDashboardState() {
               );
               break;
             }
+            case 'stage.message': {
+              setSnapshot((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      stageMessagesByRoom: {
+                        ...prev.stageMessagesByRoom,
+                        [msg.roomId]: msg.payload,
+                      },
+                    }
+                  : prev,
+              );
+              break;
+            }
             case 'preset.updated': {
               setSnapshot((prev) =>
                 prev
@@ -136,6 +178,8 @@ export function useDashboardState() {
                   ? {
                       ...prev,
                       setupCompleted: msg.payload.setupCompleted,
+                      orgSettings: msg.payload.orgSettings ?? prev.orgSettings,
+                      operators: msg.payload.operators ?? prev.operators,
                       integrationConfigs: msg.payload.integrationConfigs,
                       rooms: msg.payload.rooms ?? prev.rooms,
                     }
@@ -183,6 +227,30 @@ export function useDashboardState() {
   const sendTimerCommand = useCallback(
     (roomId: string, payload: TimerAction) => {
       sendWs({ type: 'timer.command', roomId, payload });
+    },
+    [sendWs],
+  );
+
+  const sendStageMessage = useCallback(
+    (
+      roomId: string,
+      text: string,
+      level: 'info' | 'warn' | 'urgent',
+      flash: boolean,
+      sentBy: string,
+    ) => {
+      sendWs({
+        type: 'stage.command',
+        roomId,
+        payload: { action: 'send', text, level, flash, sentBy },
+      });
+    },
+    [sendWs],
+  );
+
+  const clearStageMessage = useCallback(
+    (roomId: string) => {
+      sendWs({ type: 'stage.command', roomId, payload: { action: 'clear' } });
     },
     [sendWs],
   );
@@ -281,15 +349,49 @@ export function useDashboardState() {
     [],
   );
 
+  const loginOperator = useCallback(async (username: string, pin: string) => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, pin }),
+    });
+    if (!res.ok) {
+      const err = (await res.json()) as { error?: string };
+      throw new Error(err.error || 'Sign-in failed');
+    }
+    const data = (await res.json()) as { token: string; operator: OperatorAccount };
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
+    setCurrentOperator(data.operator);
+    return data.operator;
+  }, []);
+
+  const logoutOperator = useCallback(async () => {
+    const token = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (token) {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'x-operator-token': token },
+      }).catch(() => {});
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+    setCurrentOperator(null);
+  }, []);
+
   return {
     snapshot,
     connectionState,
     clockOffsetMs,
     selectedRoomId,
     setSelectedRoomId,
+    currentOperator,
+    authChecked,
+    loginOperator,
+    logoutOperator,
     lastError,
     clearError: () => setLastError(null),
     sendTimerCommand,
+    sendStageMessage,
+    clearStageMessage,
     activatePreset,
     saveLayout,
     togglePresetLock,

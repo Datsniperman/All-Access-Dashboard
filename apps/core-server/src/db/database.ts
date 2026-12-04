@@ -380,6 +380,51 @@ function seedDefaultsIfEmpty(db: Database.Database): void {
 
   const presets: DashboardPreset[] = [
     {
+      id: 'preset-portable-essential',
+      name: 'Portable / Small Booth (50–300)',
+      role: 'Single-Room Volunteer Booth',
+      description: 'Clean 4-panel view for smaller churches: Show Timer, Run of Show, ProPresenter, and SPL.',
+      isLocked: false,
+      isDefault: false,
+      roomScope: 'single',
+      createdAt: now,
+      updatedAt: now,
+      widgets: [
+        {
+          id: 'w-sm-timer',
+          widgetType: 'show-timer',
+          title: 'Show Timer — Main Auditorium',
+          roomId: 'main-auditorium',
+          layout: { i: 'w-sm-timer', x: 0, y: 0, w: 6, h: 5, minW: 4, minH: 4 },
+          settings: {},
+        },
+        {
+          id: 'w-sm-pp',
+          widgetType: 'propresenter',
+          title: 'ProPresenter Slides & Auto-Track',
+          roomId: 'main-auditorium',
+          layout: { i: 'w-sm-pp', x: 6, y: 0, w: 6, h: 5, minW: 3, minH: 4 },
+          settings: {},
+        },
+        {
+          id: 'w-sm-ros',
+          widgetType: 'run-of-show',
+          title: 'Service Run of Show',
+          roomId: 'main-auditorium',
+          layout: { i: 'w-sm-ros', x: 0, y: 5, w: 8, h: 6, minW: 4, minH: 4 },
+          settings: {},
+        },
+        {
+          id: 'w-sm-spl',
+          widgetType: 'spl-meter',
+          title: 'Room SPL Meter',
+          roomId: null,
+          layout: { i: 'w-sm-spl', x: 8, y: 5, w: 4, h: 6, minW: 3, minH: 4 },
+          settings: { targetDba: 92, warnDba: 96, critDba: 100 },
+        },
+      ],
+    },
+    {
       id: 'preset-foh-audio',
       name: 'FOH Audio',
       role: 'Front of House Engineer',
