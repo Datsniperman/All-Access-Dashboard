@@ -104,13 +104,16 @@ export class ProPresenterClient {
     const prevSlideKey = this.lastLiveSlideKey;
 
     try {
-      const [activeRes, idxRes] = await Promise.all([
+      const [activeRes, idxRes, statusSlideRes] = await Promise.all([
         fetch(`http://${host}:${port}/v1/presentation/active`, {
-          signal: AbortSignal.timeout(700),
+          signal: AbortSignal.timeout(1200),
         }),
         fetch(`http://${host}:${port}/v1/presentation/slide_index`, {
-          signal: AbortSignal.timeout(700),
+          signal: AbortSignal.timeout(1200),
         }),
+        fetch(`http://${host}:${port}/v1/status/slide`, {
+          signal: AbortSignal.timeout(1200),
+        }).catch(() => null),
       ]);
 
       if (activeRes.ok) {
@@ -133,18 +136,26 @@ export class ProPresenterClient {
             })
           : null;
 
+        const statusSlideJson =
+          statusSlideRes && statusSlideRes.ok
+            ? ((await statusSlideRes.json()) as {
+                current?: { text?: string; notes?: string; uuid?: string } | null;
+                next?: { text?: string; notes?: string; uuid?: string } | null;
+              })
+            : null;
+
         const pres = activeJson.presentation;
         const presName =
-          pres?.id?.name ??
           idxJson?.presentation_index?.presentation_id?.name ??
+          pres?.id?.name ??
           this.state.activePresentationName;
 
-        const flatSlides: ProPresenterSlide[] = [];
+        // Keep full slide list (including disabled indices so index aligns with PP7 presentation_index)
+        const allSlides: ProPresenterSlide[] = [];
         let slideCounter = 0;
         for (const grp of pres?.groups ?? []) {
           for (const sl of grp.slides ?? []) {
-            if (sl.enabled === false) continue;
-            flatSlides.push({
+            allSlides.push({
               uuid: `${pres?.id?.uuid ?? 'pp'}-${slideCounter}`,
               index: slideCounter,
               label: sl.label || grp.name || `Slide ${slideCounter + 1}`,
@@ -156,10 +167,30 @@ export class ProPresenterClient {
         }
 
         const currentIndex = Math.max(0, idxJson?.presentation_index?.index ?? 0);
-        const currentSlide = flatSlides[currentIndex] ?? this.state.currentSlide;
-        const nextSlide = flatSlides[currentIndex + 1] ?? null;
+        const indexedCurrent = allSlides[currentIndex] ?? null;
+        const indexedNext = allSlides[currentIndex + 1] ?? null;
 
-        const slideKey = `${pres?.id?.uuid ?? presName}:${currentIndex}`;
+        const currentSlide: ProPresenterSlide | null = statusSlideJson?.current
+          ? {
+              uuid: statusSlideJson.current.uuid || indexedCurrent?.uuid || `cur-${currentIndex}`,
+              index: currentIndex,
+              label: indexedCurrent?.label || `Slide ${currentIndex + 1}`,
+              text: statusSlideJson.current.text || indexedCurrent?.text || '(Media / Blank Slide)',
+              groupName: indexedCurrent?.groupName,
+            }
+          : indexedCurrent ?? this.state.currentSlide;
+
+        const nextSlide: ProPresenterSlide | null = statusSlideJson?.next
+          ? {
+              uuid: statusSlideJson.next.uuid || indexedNext?.uuid || `nxt-${currentIndex + 1}`,
+              index: currentIndex + 1,
+              label: indexedNext?.label || `Slide ${currentIndex + 2}`,
+              text: statusSlideJson.next.text || indexedNext?.text || '',
+              groupName: indexedNext?.groupName,
+            }
+          : indexedNext;
+
+        const slideKey = `${pres?.id?.uuid ?? presName}:${currentIndex}:${currentSlide?.uuid ?? ''}:${currentSlide?.text ?? ''}`;
         this.lastLiveSlideKey = slideKey;
 
         this.state = {
@@ -205,6 +236,8 @@ export class ProPresenterClient {
         await fetch(`http://${this.state.host}:${this.state.port}${endpoint}`, {
           signal: AbortSignal.timeout(700),
         });
+        // Give ProPresenter ~120ms to commit the slide transition before polling status/slide
+        await new Promise((resolve) => setTimeout(resolve, 120));
         return await this.pollLive(this.state.host, this.state.port);
       } catch {
         // Fall through to simulator step if live endpoint unreachable

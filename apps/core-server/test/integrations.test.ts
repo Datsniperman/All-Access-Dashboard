@@ -314,6 +314,16 @@ test('ProPresenter live polling detects slide changes and WebSocket auto-trackin
           },
         }),
       );
+    } else if (req.url === '/v1/status/slide') {
+      res.end(
+        JSON.stringify({
+          current: { uuid: 'sl-cur', text: 'Your name is the highest' },
+          next: { uuid: 'sl-nxt', text: 'Your name is the greatest' },
+        }),
+      );
+    } else {
+      res.statusCode = 404;
+      res.end('{}');
     }
   });
   await new Promise<void>((resolve) => mockPp.listen(0, '127.0.0.1', resolve));

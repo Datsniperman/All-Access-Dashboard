@@ -1112,19 +1112,27 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
         }
       }, 2000);
 
-      // 500ms live ProPresenter Network API polling when enabled
+      // 250ms live ProPresenter Network API polling when enabled (non-overlapping)
+      let ppPolling = false;
       proPresenterInterval = setInterval(() => {
+        if (ppPolling) return;
         const ppCfg = settingsStore.listIntegrations().find((c) => c.provider === 'propresenter');
         if (!ppCfg?.enabled) return;
+        ppPolling = true;
         const host = String(ppCfg.config.host ?? '127.0.0.1');
         const port = Number(ppCfg.config.port ?? 1025);
-        void proPresenter.pollLive(host, port).then((result) => {
-          if (result.changed) {
-            return handleProPresenterResult(result, ppCfg.roomId ?? 'main-auditorium');
-          }
-          return undefined;
-        });
-      }, 500);
+        void proPresenter
+          .pollLive(host, port)
+          .then((result) => {
+            if (result.changed) {
+              return handleProPresenterResult(result, ppCfg.roomId ?? 'main-auditorium');
+            }
+            return undefined;
+          })
+          .finally(() => {
+            ppPolling = false;
+          });
+      }, 250);
 
       // 3-second two-way PCO Services Live poller (syncs inbound advances made inside PCO Live)
       pcoLiveInterval = setInterval(() => {
