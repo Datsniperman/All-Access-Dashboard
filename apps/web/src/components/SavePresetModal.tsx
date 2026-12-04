@@ -24,9 +24,9 @@ export function SavePresetModal({ defaultName, onConfirm, onClose }: SavePresetM
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-xl border border-[#1e2633] bg-[#0b0e14] p-4 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#18202c] pb-2.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
+      <div className="studio-card w-full max-w-md rounded-2xl p-5">
+        <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center gap-2">
             <Save className="h-4 w-4 text-sky-400" />
             <h2 className="text-sm font-bold uppercase tracking-wider text-slate-100">
@@ -36,33 +36,33 @@ export function SavePresetModal({ defaultName, onConfirm, onClose }: SavePresetM
           <button
             type="button"
             onClick={onClose}
-            className="rounded border border-[#232d3d] p-1 text-slate-400 hover:text-slate-100"
+            className="rounded-lg border border-white/10 bg-white/[0.04] p-1 text-slate-400 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-3 space-y-3">
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-3">
           <input
             type="text"
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Preset Name (e.g., Sunday FOH Mix)"
-            className="w-full rounded border border-[#1e2633] bg-[#080b10] px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+            className="studio-input w-full px-3 py-2 text-sm"
           />
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="rounded border border-[#232d3d] px-3 py-1.5 text-xs text-slate-300"
+              className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-slate-300"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="rounded border border-sky-500/40 bg-sky-500/20 px-4 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/30"
+              className="rounded-lg border border-sky-500/40 bg-sky-500/20 px-4 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
             >
               {saving ? 'Saving...' : 'Save Preset'}
             </button>

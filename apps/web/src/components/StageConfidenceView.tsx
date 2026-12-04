@@ -35,12 +35,12 @@ export function StageConfidenceView({
 
   const clockColor =
     metrics?.alertLevel === 'overtime'
-      ? 'text-red-500 animate-pulse'
+      ? 'text-red-500 animate-pulse drop-shadow-[0_0_32px_rgba(239,68,68,0.4)]'
       : metrics?.alertLevel === 'critical'
-        ? 'text-red-400'
+        ? 'text-rose-400 drop-shadow-[0_0_24px_rgba(244,63,94,0.3)]'
         : metrics?.alertLevel === 'warning'
-          ? 'text-amber-400'
-          : 'text-emerald-400';
+          ? 'text-amber-300 drop-shadow-[0_0_24px_rgba(252,211,77,0.22)]'
+          : 'text-emerald-400 drop-shadow-[0_0_28px_rgba(52,211,153,0.2)]';
 
   const wallTime = new Date(nowMs).toLocaleTimeString([], {
     hour: '2-digit',
@@ -50,26 +50,26 @@ export function StageConfidenceView({
 
   const msgStyle =
     stageMessage?.level === 'urgent'
-      ? 'border-red-500 bg-red-600/30 text-red-100'
+      ? 'border-red-500 bg-red-600/30 text-red-50 shadow-[0_0_40px_rgba(239,68,68,0.35)]'
       : stageMessage?.level === 'warn'
-        ? 'border-amber-500 bg-amber-500/25 text-amber-100'
-        : 'border-sky-500 bg-sky-500/20 text-sky-100';
+        ? 'border-amber-400 bg-amber-500/25 text-amber-50 shadow-[0_0_30px_rgba(245,158,11,0.25)]'
+        : 'border-sky-400 bg-sky-500/20 text-sky-50';
 
   return (
-    <div className="flex h-screen w-screen flex-col justify-between bg-[#030406] p-6 text-slate-100 select-none">
+    <div className="flex h-screen w-screen flex-col justify-between bg-[#020305] bg-[radial-gradient(ellipse_75%_50%_at_50%_40%,rgba(14,165,233,0.06),transparent)] p-6 text-slate-100 select-none">
       {/* Top Status Strip */}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           {room && (
             <span
-              className="h-3.5 w-3.5 rounded-full"
+              className="h-3.5 w-3.5 rounded-full shadow-lg"
               style={{ backgroundColor: room.color }}
             />
           )}
           <span className="text-lg font-bold uppercase tracking-wider text-slate-200">
             {room?.name ?? 'Stage Confidence'}
           </span>
-          <span className="rounded border border-[#1e2633] bg-[#0b0e14] px-2.5 py-0.5 font-mono text-xs text-slate-400">
+          <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-0.5 font-mono text-xs text-slate-400">
             {room?.campus}
           </span>
         </div>
@@ -77,7 +77,7 @@ export function StageConfidenceView({
         <div className="flex items-center gap-4">
           {metrics && (
             <span
-              className={`rounded border px-3 py-1 font-mono text-sm font-bold tabular-nums ${
+              className={`rounded-full border px-3.5 py-1 font-mono text-sm font-bold tabular-nums ${
                 metrics.liveDriftMs > 0
                   ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                   : 'border-sky-500/30 bg-sky-500/10 text-sky-300'
@@ -86,16 +86,16 @@ export function StageConfidenceView({
               PACE {formatSignedDriftMs(metrics.liveDriftMs)}
             </span>
           )}
-          <span className="font-mono text-2xl font-bold tabular-nums text-slate-300">
+          <span className="font-mono text-2xl font-bold tabular-nums text-slate-200">
             {wallTime}
           </span>
           {!readOnly && onExitStageView && (
             <button
               type="button"
               onClick={onExitStageView}
-              className="flex items-center gap-1.5 rounded border border-[#232d3d] bg-[#0e131b] px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
+              className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/[0.1]"
             >
-              <MonitorOff className="h-3.5 w-3.5" /> Console View
+              <MonitorOff className="h-3.5 w-3.5" /> Exit Stage View
             </button>
           )}
         </div>
@@ -104,14 +104,14 @@ export function StageConfidenceView({
       {/* Stage Message Flash Banner */}
       {stageMessage && (
         <div
-          className={`mx-auto w-full max-w-5xl rounded-xl border-2 px-6 py-4 text-center shadow-2xl ${msgStyle} ${
+          className={`mx-auto w-full max-w-5xl rounded-2xl border-2 px-6 py-4 text-center ${msgStyle} ${
             stageMessage.flash ? 'animate-pulse' : ''
           }`}
         >
           <div className="font-mono text-xs uppercase tracking-widest opacity-80">
             MESSAGE FROM {stageMessage.sentBy}
           </div>
-          <div className="mt-1 text-3xl font-extrabold tracking-tight sm:text-4xl">
+          <div className="mt-1 text-3xl font-extrabold tracking-tight sm:text-5xl">
             {stageMessage.text}
           </div>
         </div>
@@ -121,12 +121,12 @@ export function StageConfidenceView({
       <div className="my-auto flex flex-col items-center justify-center text-center">
         <div className="flex flex-wrap items-center justify-center gap-3">
           {activeItem?.songKey && (
-            <span className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1 font-mono text-xl font-bold text-sky-300">
+            <span className="rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-1 font-mono text-xl font-bold text-sky-300">
               KEY {activeItem.songKey}
             </span>
           )}
           {activeItem?.bpm && (
-            <span className="rounded-lg border border-purple-500/40 bg-purple-500/15 px-3 py-1 font-mono text-xl font-bold text-purple-300">
+            <span className="rounded-xl border border-purple-400/40 bg-purple-500/15 px-3.5 py-1 font-mono text-xl font-bold text-purple-300">
               {activeItem.bpm} BPM
             </span>
           )}
@@ -134,7 +134,7 @@ export function StageConfidenceView({
 
         <div
           className={`mt-3 font-mono font-black leading-none tracking-tight tabular-nums ${clockColor}`}
-          style={{ fontSize: 'clamp(5.5rem, 18vw, 14rem)' }}
+          style={{ fontSize: 'clamp(5.5rem, 19vw, 15rem)' }}
         >
           {metrics ? formatClockMs(metrics.remainingMs) : '00:00'}
         </div>
@@ -150,16 +150,16 @@ export function StageConfidenceView({
 
       {/* Bottom Progress & Next Cue */}
       <div className="space-y-3">
-        <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#111620]">
+        <div className="h-3 w-full overflow-hidden rounded-full bg-white/[0.06]">
           <div
             className={`h-full transition-all duration-150 ${
               metrics?.alertLevel === 'overtime'
-                ? 'bg-red-600'
+                ? 'bg-red-500'
                 : metrics?.alertLevel === 'critical'
-                  ? 'bg-red-500'
+                  ? 'bg-rose-500'
                   : metrics?.alertLevel === 'warning'
-                    ? 'bg-amber-500'
-                    : 'bg-emerald-500'
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-400'
             }`}
             style={{ width: `${Math.round((metrics?.progressRatio ?? 0) * 100)}%` }}
           />

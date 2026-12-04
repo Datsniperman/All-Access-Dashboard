@@ -183,6 +183,13 @@ export class TimerEngine {
         break;
       }
 
+      case 'set_duration': {
+        next.plannedDurationMs = Math.max(5_000, Math.round(action.durationMs));
+        next.accumulatedMs = 0;
+        next.startedAtMs = current.status === 'running' ? nowMs : null;
+        break;
+      }
+
       case 'update_thresholds': {
         next.warnThresholdSec = Math.max(0, Math.round(action.warnThresholdSec));
         next.criticalThresholdSec = Math.max(0, Math.round(action.criticalThresholdSec));

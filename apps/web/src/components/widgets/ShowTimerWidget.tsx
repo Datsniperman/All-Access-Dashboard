@@ -27,6 +27,7 @@ interface ShowTimerWidgetProps {
   items: ServiceItem[];
   nowMs: number;
   stageMessage?: StageMessage | null;
+  canOperate?: boolean;
   onCommand: (roomId: string, action: TimerAction) => void;
   onOpenStageMessage?: () => void;
   onClearStageMessage?: (roomId: string) => void;
@@ -68,6 +69,7 @@ export function ShowTimerWidget({
   items,
   nowMs,
   stageMessage,
+  canOperate = true,
   onCommand,
   onOpenStageMessage,
   onClearStageMessage,
@@ -120,8 +122,9 @@ export function ShowTimerWidget({
           {onOpenStageMessage && (
             <button
               type="button"
+              disabled={!canOperate}
               onClick={onOpenStageMessage}
-              className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2 py-1 text-[10px] font-medium text-sky-300 hover:border-sky-500/40 hover:bg-sky-500/10"
+              className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-medium text-sky-300 hover:border-sky-500/40 hover:bg-sky-500/10 disabled:opacity-40"
               title="Send flash or info message to stage confidence view"
             >
               <Megaphone className="h-3 w-3" /> Stage Msg
@@ -129,8 +132,9 @@ export function ShowTimerWidget({
           )}
           <button
             type="button"
+            disabled={!canOperate}
             onClick={() => setShowThresholds((v) => !v)}
-            className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+            className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-400 hover:border-slate-500 hover:text-slate-100 disabled:opacity-40"
             title="Configure alert thresholds"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -209,17 +213,17 @@ export function ShowTimerWidget({
       )}
 
       {/* Primary Giant Countdown */}
-      <div className="my-auto flex flex-col items-center justify-center rounded-md border border-[#161e2b] bg-[#06080c] px-3 py-2">
+      <div className="studio-inset my-auto flex flex-col items-center justify-center rounded-xl px-4 py-3">
         <div
           className={`font-mono text-5xl font-bold tracking-tight tabular-nums sm:text-6xl ${style.text}`}
         >
           {formatClockMs(metrics.remainingMs)}
         </div>
-        <div className="mt-1.5 flex w-full items-center justify-between font-mono text-[11px] tabular-nums text-slate-400">
+        <div className="mt-2 flex w-full items-center justify-between font-mono text-[11px] tabular-nums text-slate-400">
           <span>ELAPSED {formatElapsedMs(metrics.elapsedMs)}</span>
           <span>PLANNED {formatClockMs(timer.plannedDurationMs)}</span>
         </div>
-        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#151c27]">
+        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
           <div
             className={`h-full transition-all duration-150 ${style.bar}`}
             style={{ width: `${Math.round(metrics.progressRatio * 100)}%` }}
@@ -233,16 +237,18 @@ export function ShowTimerWidget({
           {timer.status === 'running' ? (
             <button
               type="button"
+              disabled={!canOperate}
               onClick={() => onCommand(room.id, { action: 'pause' })}
-              className="flex items-center gap-1.5 rounded bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/30"
+              className="flex items-center gap-1.5 rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/30 disabled:opacity-40"
             >
               <Pause className="h-3.5 w-3.5" /> Pause
             </button>
           ) : (
             <button
               type="button"
+              disabled={!canOperate}
               onClick={() => onCommand(room.id, { action: 'start' })}
-              className="flex items-center gap-1.5 rounded bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30"
+              className="flex items-center gap-1.5 rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30 disabled:opacity-40"
             >
               <Play className="h-3.5 w-3.5" /> Start
             </button>
@@ -250,8 +256,9 @@ export function ShowTimerWidget({
 
           <button
             type="button"
+            disabled={!canOperate}
             onClick={() => onCommand(room.id, { action: 'reset' })}
-            className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
+            className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-300 hover:bg-white/[0.1] disabled:opacity-40"
             title="Reset item timer"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -259,8 +266,9 @@ export function ShowTimerWidget({
 
           <button
             type="button"
+            disabled={!canOperate}
             onClick={() => onCommand(room.id, { action: 'prev_item' })}
-            className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
+            className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-300 hover:bg-white/[0.1] disabled:opacity-40"
             title="Previous cue"
           >
             <SkipBack className="h-3.5 w-3.5" />
@@ -268,8 +276,9 @@ export function ShowTimerWidget({
 
           <button
             type="button"
+            disabled={!canOperate}
             onClick={() => onCommand(room.id, { action: 'next_item' })}
-            className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2.5 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+            className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30 disabled:opacity-40"
             title="Advance to next item & log drift"
           >
             Next <SkipForward className="h-3.5 w-3.5" />
@@ -277,17 +286,31 @@ export function ShowTimerWidget({
         </div>
 
         <div className="flex items-center gap-1 font-mono text-[11px]">
+          {[5, 15, 30].map((mins) => (
+            <button
+              key={mins}
+              type="button"
+              disabled={!canOperate}
+              onClick={() => onCommand(room.id, { action: 'set_duration', durationMs: mins * 60_000 })}
+              className="hidden rounded-lg border border-white/10 bg-white/[0.03] px-1.5 py-1 text-[10px] text-slate-400 hover:border-sky-500/40 hover:text-sky-200 disabled:opacity-40 sm:inline-block"
+              title={`Quick ${mins} minute timer`}
+            >
+              {mins}m
+            </button>
+          ))}
           <button
             type="button"
+            disabled={!canOperate}
             onClick={() => onCommand(room.id, { action: 'adjust_ms', deltaMs: -30_000 })}
-            className="rounded border border-[#1e2633] bg-[#111620] px-2 py-1 text-slate-300 hover:bg-[#1a2230]"
+            className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-slate-300 hover:bg-white/[0.1] disabled:opacity-40"
           >
             -30s
           </button>
           <button
             type="button"
+            disabled={!canOperate}
             onClick={() => onCommand(room.id, { action: 'adjust_ms', deltaMs: 60_000 })}
-            className="rounded border border-[#1e2633] bg-[#111620] px-2 py-1 text-slate-300 hover:bg-[#1a2230]"
+            className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-slate-300 hover:bg-white/[0.1] disabled:opacity-40"
           >
             +1m
           </button>

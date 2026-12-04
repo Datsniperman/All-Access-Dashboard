@@ -1,17 +1,20 @@
 import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { RfChannelTelemetry, StageGearAssignment } from '@all-access/protocol';
+import { apiFetch } from '../../lib/api';
 
 interface StageGearWidgetProps {
   roomId?: string;
   assignments: StageGearAssignment[];
   rfChannels: RfChannelTelemetry[];
+  canOperate?: boolean;
 }
 
 export function StageGearWidget({
   roomId,
   assignments,
   rfChannels,
+  canOperate = true,
 }: StageGearWidgetProps) {
   const rfById = new Map(rfChannels.map((c) => [c.id, c]));
   const [adding, setAdding] = useState(false);
@@ -40,7 +43,7 @@ export function StageGearWidget({
         iemMix: iemMix.trim() || 'Open',
         stageInput: stageInput.trim() || 'Stage',
       };
-      const res = await fetch('/api/stage-gear', {
+      const res = await apiFetch('/api/stage-gear', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -61,21 +64,23 @@ export function StageGearWidget({
         <span className="font-mono text-[10px] uppercase text-slate-400">
           {assignments.length} Assigned · {rfChannels.length} RF Linked
         </span>
-        <button
-          type="button"
-          onClick={() => setAdding((v) => !v)}
-          className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
-        >
-          {adding ? (
-            <>
-              <X className="h-3 w-3" /> Cancel
-            </>
-          ) : (
-            <>
-              <Plus className="h-3 w-3" /> Assign Gear
-            </>
-          )}
-        </button>
+        {canOperate && (
+          <button
+            type="button"
+            onClick={() => setAdding((v) => !v)}
+            className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+          >
+            {adding ? (
+              <>
+                <X className="h-3 w-3" /> Cancel
+              </>
+            ) : (
+              <>
+                <Plus className="h-3 w-3" /> Assign Gear
+              </>
+            )}
+          </button>
+        )}
       </div>
 
       {adding && (

@@ -124,9 +124,25 @@ test('CoreServer serves analytics report, CSV export, ESP32 telemetry, and PCO s
     assert.equal(setupBefore.setupCompleted, false);
     assert.ok(setupBefore.integrationConfigs.length >= 15);
 
-    const roomRes = await fetch(`${address}/api/rooms`, {
+    const unauthRoom = await fetch(`${address}/api/rooms`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Youth Room', campus: 'North', color: '#f59e0b' }),
+    });
+    assert.equal(unauthRoom.status, 401);
+
+    const adminLoginRes = await fetch(`${address}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', pin: '1234' }),
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const adminToken = ((await adminLoginRes.json()) as { token: string }).token;
+    const adminHeaders = { 'Content-Type': 'application/json', 'x-operator-token': adminToken };
+
+    const roomRes = await fetch(`${address}/api/rooms`, {
+      method: 'POST',
+      headers: adminHeaders,
       body: JSON.stringify({ name: 'Youth Room', campus: 'North', color: '#f59e0b' }),
     });
     assert.equal(roomRes.status, 200);
@@ -134,7 +150,7 @@ test('CoreServer serves analytics report, CSV export, ESP32 telemetry, and PCO s
     const testOsc = (await (
       await fetch(`${address}/api/integrations/test`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminHeaders,
         body: JSON.stringify({
           provider: 'osc',
           config: { targetHost: '127.0.0.1', targetPort: 9000 },
@@ -143,11 +159,12 @@ test('CoreServer serves analytics report, CSV export, ESP32 telemetry, and PCO s
     ).json()) as { ok: boolean };
     assert.equal(testOsc.ok, true);
 
-    await fetch(`${address}/api/setup/complete`, {
+    const setupCompleteRes = await fetch(`${address}/api/setup/complete`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders,
       body: JSON.stringify({ completed: true }),
     });
+    assert.equal(setupCompleteRes.status, 200);
     const setupAfter = (await (await fetch(`${address}/api/setup/status`)).json()) as {
       setupCompleted: boolean;
     };
@@ -480,10 +497,12 @@ test('CoreServer handles org scale, operator auth, manual ROS CRUD, and stage me
     const me = (await meRes.json()) as { operator: { username: string } | null };
     assert.equal(me.operator?.username, 'admin');
 
+    const adminHeaders = { 'Content-Type': 'application/json', 'x-operator-token': goodLogin.token };
+
     // 2. Org settings & recommended preset switch for small (50-300) venues
     const orgRes = await fetch(`${address}/api/org`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders,
       body: JSON.stringify({
         organizationName: 'Community Chapel',
         scaleTier: 'small',
@@ -504,7 +523,7 @@ test('CoreServer handles org scale, operator auth, manual ROS CRUD, and stage me
     // 3. Manual Run-of-Show Item CRUD & Reorder
     const addItemRes = await fetch(`${address}/api/rooms/main-auditorium/items`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders,
       body: JSON.stringify({
         title: 'Baptism Moment',
         itemType: 'element',
@@ -523,7 +542,7 @@ test('CoreServer handles org scale, operator auth, manual ROS CRUD, and stage me
     ];
     const reorderRes = await fetch(`${address}/api/rooms/main-auditorium/items/reorder`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders,
       body: JSON.stringify({ orderedIds: reorderedIds }),
     });
     assert.equal(reorderRes.status, 200);
@@ -532,7 +551,7 @@ test('CoreServer handles org scale, operator auth, manual ROS CRUD, and stage me
 
     const delItemRes = await fetch(
       `${address}/api/rooms/main-auditorium/items/${encodeURIComponent(createdItem.id)}`,
-      { method: 'DELETE' },
+      { method: 'DELETE', headers: { 'x-operator-token': goodLogin.token } },
     );
     assert.equal(delItemRes.status, 200);
     const itemsAfterDel = (await delItemRes.json()) as Array<{ id: string }>;
@@ -541,18 +560,172 @@ test('CoreServer handles org scale, operator auth, manual ROS CRUD, and stage me
     // 4. Stage Message broadcast + clear
     const stagePost = await fetch(`${address}/api/rooms/main-auditorium/stage-message`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: adminHeaders,
       body: JSON.stringify({ text: 'Wrap up in 60s', level: 'urgent', flash: true, sentBy: 'TD' }),
     });
     assert.equal(stagePost.status, 200);
 
-    await fetch(`${address}/api/rooms/main-auditorium/stage-message`, { method: 'DELETE' });
+    await fetch(`${address}/api/rooms/main-auditorium/stage-message`, {
+      method: 'DELETE',
+      headers: { 'x-operator-token': goodLogin.token },
+    });
     await new Promise((r) => setTimeout(r, 80));
 
     assert.ok(stageEvents.some((e) => e.roomId === 'main-auditorium' && e.payload?.text === 'Wrap up in 60s'));
     assert.ok(stageEvents.some((e) => e.roomId === 'main-auditorium' && e.payload === null));
 
     ws.close();
+  } finally {
+    await server.stop();
+  }
+});
+
+test('RBAC restricts backend edits to Admin and verifies checklists, notes, audit log & PIN changes', async () => {
+  const server = await createCoreServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbPath: ':memory:',
+    workspaceRoot: path.resolve(process.cwd(), '..', '..'),
+  });
+
+  try {
+    const address = await server.start();
+    const login = async (username: string, pin: string) => {
+      const r = await fetch(`${address}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, pin }),
+      });
+      assert.equal(r.status, 200);
+      return ((await r.json()) as { token: string }).token;
+    };
+
+    const adminTok = await login('admin', '1234');
+    const tdTok = await login('td', '3333');
+    const fohTok = await login('foh', '2222');
+    const stageTok = await login('stage', '0000');
+
+    // Non-admins blocked from backend routes even when requireLanAuth is false
+    for (const [label, tok] of [
+      ['operator', tdTok],
+      ['audio', fohTok],
+      ['display', stageTok],
+    ] as const) {
+      const hdrs = { 'Content-Type': 'application/json', 'x-operator-token': tok };
+      assert.equal(
+        (
+          await fetch(`${address}/api/org`, {
+            method: 'PUT',
+            headers: hdrs,
+            body: JSON.stringify({ organizationName: `Hack-${label}` }),
+          })
+        ).status,
+        403,
+      );
+      assert.equal(
+        (
+          await fetch(`${address}/api/integrations`, {
+            method: 'PUT',
+            headers: hdrs,
+            body: JSON.stringify({ provider: 'obs', enabled: true, config: { host: '1.2.3.4' } }),
+          })
+        ).status,
+        403,
+      );
+      assert.equal(
+        (
+          await fetch(`${address}/api/operators`, {
+            method: 'POST',
+            headers: hdrs,
+            body: JSON.stringify({ username: 'rogue', displayName: 'Rogue', role: 'admin', pin: '9999' }),
+          })
+        ).status,
+        403,
+      );
+    }
+
+    // Display role blocked from timer control; TD operator allowed
+    assert.equal(
+      (
+        await fetch(`${address}/api/rooms/main-auditorium/timer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-operator-token': stageTok },
+          body: JSON.stringify({ action: 'start' }),
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await fetch(`${address}/api/rooms/main-auditorium/timer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-operator-token': tdTok },
+          body: JSON.stringify({ action: 'set_duration', durationMs: 600_000 }),
+        })
+      ).status,
+      200,
+    );
+
+    // WebSocket preset lock rejected for TD operator
+    const ws = new WebSocket(`${address.replace('http://', 'ws://')}/ws?token=${tdTok}`);
+    const wsErr = await new Promise<string>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('Expected WS server.error')), 3000);
+      ws.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString('utf8')) as { type: string; payload?: { message?: string } };
+        if (msg.type === 'system.snapshot') {
+          ws.send(JSON.stringify({ type: 'preset.toggle_lock', payload: { presetId: 'preset-foh-audio', isLocked: true } }));
+        } else if (msg.type === 'server.error') {
+          clearTimeout(t);
+          resolve(msg.payload?.message ?? '');
+        }
+      });
+    });
+    ws.close();
+    assert.match(wsErr, /Admin/i);
+
+    // Personal PIN change works cleanly
+    const badPinChange = await fetch(`${address}/api/auth/change-pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': tdTok },
+      body: JSON.stringify({ currentPin: '0000', newPin: '7777' }),
+    });
+    assert.equal(badPinChange.status, 400);
+    const okPinChange = await fetch(`${address}/api/auth/change-pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': tdTok },
+      body: JSON.stringify({ currentPin: '3333', newPin: '7777' }),
+    });
+    assert.equal(okPinChange.status, 200);
+    await login('td', '7777');
+
+    // Checklists, Production Notes & Admin Audit Log
+    const checklist = (await (await fetch(`${address}/api/rooms/main-auditorium/checklist`)).json()) as Array<{ id: string }>;
+    assert.ok(checklist.length >= 5);
+
+    const chkAddForbidden = await fetch(`${address}/api/rooms/main-auditorium/checklist/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': tdTok },
+      body: JSON.stringify({ department: 'audio', label: 'Extra check' }),
+    });
+    assert.equal(chkAddForbidden.status, 403);
+
+    const chkAddAdmin = await fetch(`${address}/api/rooms/main-auditorium/checklist/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': adminTok },
+      body: JSON.stringify({ department: 'audio', label: 'Verify Dante Redundancy' }),
+    });
+    assert.equal(chkAddAdmin.status, 200);
+
+    const noteRes = await fetch(`${address}/api/notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': fohTok },
+      body: JSON.stringify({ roomId: 'main-auditorium', category: 'audio', severity: 'issue', text: 'Stage box B link B active' }),
+    });
+    assert.equal(noteRes.status, 200);
+
+    const audit = (await (await fetch(`${address}/api/audit`)).json()) as Array<{ action: string }>;
+    assert.ok(audit.some((a) => a.action === 'checklist.upsert'));
+    assert.ok(audit.some((a) => a.action === 'auth.change_pin'));
   } finally {
     await server.stop();
   }

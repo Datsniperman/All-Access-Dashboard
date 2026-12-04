@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  Clapperboard,
+  Crown,
   Download,
   KeyRound,
   LayoutDashboard,
@@ -28,6 +30,7 @@ import type { OrganizationScale, WidgetInstance, WidgetType } from '@all-access/
 import { useDashboardState } from './hooks/useDashboardState';
 import { useSyncedClock } from './hooks/useSyncedClock';
 import { DashboardGrid } from './components/DashboardGrid';
+import { ShowCallerView } from './components/ShowCallerView';
 import { AnalyticsModal } from './components/AnalyticsModal';
 import { PluginsModal } from './components/PluginsModal';
 import { SetupWizardModal } from './components/SetupWizardModal';
@@ -38,6 +41,7 @@ import { StageMessageModal } from './components/StageMessageModal';
 import { SavePresetModal } from './components/SavePresetModal';
 
 const WIDGET_CATALOG: Array<{
+  category: string;
   type: WidgetType;
   label: string;
   description: string;
@@ -45,22 +49,24 @@ const WIDGET_CATALOG: Array<{
   defaultH: number;
   roomScoped: boolean;
 }> = [
-  { type: 'show-timer', label: 'Show Timer', description: 'Countdown/count-up clock with cue controls & thresholds.', defaultW: 6, defaultH: 5, roomScoped: true },
-  { type: 'over-under', label: 'Over / Under Drift', description: 'Live pacing offset (+Over / -Under) and projected end.', defaultW: 3, defaultH: 5, roomScoped: true },
-  { type: 'run-of-show', label: 'PCO Run of Show', description: 'Service queue with song key, BPM, arrangement & PCO sync.', defaultW: 6, defaultH: 6, roomScoped: true },
-  { type: 'multi-room', label: 'Multi-Room Overview', description: 'Simultaneous live clocks across auditoriums & campuses.', defaultW: 12, defaultH: 5, roomScoped: false },
-  { type: 'spl-meter', label: 'SPL Meter (dBA / dBC / Leq)', description: 'Calibrated Fast/Slow/Leq meter fed by ASIO/WASAPI or Smaart.', defaultW: 3, defaultH: 5, roomScoped: false },
-  { type: 'rta-analyzer', label: 'FFT RTA Spectrum Analyzer', description: '60fps Canvas RTA with 1/3, 1/6, 1/12 octave smoothing.', defaultW: 5, defaultH: 5, roomScoped: false },
-  { type: 'audio-devices', label: 'ASIO / Dante & Routing', description: 'Windows ASIO/WASAPI/MIDI driver probe & channel routing.', defaultW: 6, defaultH: 6, roomScoped: false },
-  { type: 'propresenter', label: 'ProPresenter Auto-Tracking', description: 'Current/Next slide previews + automatic PCO item cueing.', defaultW: 4, defaultH: 5, roomScoped: true },
-  { type: 'show-control', label: 'OBS / vMix / Q-SYS / Companion', description: 'Switcher scenes, Q-SYS QRC faders, Companion deck & Rules.', defaultW: 6, defaultH: 6, roomScoped: false },
-  { type: 'rf-wireless', label: 'Shure & Sennheiser RF Monitor', description: 'Live transmitter battery, RF dBm, frequency & audio peak.', defaultW: 4, defaultH: 6, roomScoped: false },
-  { type: 'stage-gear', label: 'Mic, IEM & Stage Gear Roster', description: 'PCO team members mapped to RF packs, mics, and IEM mixes.', defaultW: 6, defaultH: 6, roomScoped: true },
-  { type: 'video-monitor', label: 'NDI / RTMP / Resi Video Feeds', description: 'Low-latency video feed status, bitrate, and A/V sync.', defaultW: 6, defaultH: 5, roomScoped: false },
-  { type: 'broadcast-metrics', label: 'YouTube, Facebook & Resi Metrics', description: 'Live concurrent viewers and Resi encoder buffer health.', defaultW: 6, defaultH: 5, roomScoped: false },
-  { type: 'comms-transcript', label: 'ProdCom Live Comms Transcript', description: 'Scrolling headset transcription from ProdCom or ASIO STT.', defaultW: 6, defaultH: 5, roomScoped: false },
-  { type: 'plugin-widget', label: 'Sandboxed Plugin Output', description: 'Displays live widgets from installed community plugins.', defaultW: 4, defaultH: 4, roomScoped: false },
-  { type: 'system-status', label: 'System & LAN Displays', description: 'Server uptime, connected LAN screens, and display URLs.', defaultW: 4, defaultH: 5, roomScoped: false },
+  { category: 'Timing & Cues', type: 'show-timer', label: 'Show Timer', description: 'Countdown/count-up clock with cue controls, quick timers & thresholds.', defaultW: 6, defaultH: 5, roomScoped: true },
+  { category: 'Timing & Cues', type: 'over-under', label: 'Over / Under Drift', description: 'Live pacing offset (+Over / -Under) and projected end time.', defaultW: 3, defaultH: 5, roomScoped: true },
+  { category: 'Timing & Cues', type: 'run-of-show', label: 'PCO & Manual Run of Show', description: 'Full service cue sheet with song key, BPM, inline editing & PCO sync.', defaultW: 6, defaultH: 6, roomScoped: true },
+  { category: 'Timing & Cues', type: 'multi-room', label: 'Multi-Room Overview', description: 'Simultaneous live clocks across auditoriums & campuses.', defaultW: 12, defaultH: 5, roomScoped: false },
+  { category: 'Operations', type: 'service-checklist', label: 'Pre-Service Readiness Checklist', description: 'Department sign-offs (Audio, Video, Broadcast, Lighting, Stage).', defaultW: 6, defaultH: 5, roomScoped: true },
+  { category: 'Operations', type: 'production-notes', label: 'Shift Handover & Production Notes', description: 'Timestamped service notes & incident tracker linked to active cues.', defaultW: 6, defaultH: 5, roomScoped: true },
+  { category: 'Audio & Acoustics', type: 'spl-meter', label: 'SPL Meter (dBA / dBC / Leq)', description: 'Calibrated Fast/Slow/Leq meter fed by ASIO/WASAPI or Smaart.', defaultW: 3, defaultH: 5, roomScoped: false },
+  { category: 'Audio & Acoustics', type: 'rta-analyzer', label: 'FFT RTA Spectrum Analyzer', description: '60fps Canvas RTA with 1/3, 1/6, 1/12 octave smoothing.', defaultW: 5, defaultH: 5, roomScoped: false },
+  { category: 'Audio & Acoustics', type: 'audio-devices', label: 'ASIO / Dante & Routing', description: 'Windows ASIO/WASAPI/MIDI driver probe & channel routing matrix.', defaultW: 6, defaultH: 6, roomScoped: false },
+  { category: 'Show Control', type: 'propresenter', label: 'ProPresenter Auto-Tracking', description: 'Current/Next slide previews + automatic PCO item cueing.', defaultW: 4, defaultH: 5, roomScoped: true },
+  { category: 'Show Control', type: 'show-control', label: 'OBS / vMix / Q-SYS / Companion', description: 'Switcher scenes, Q-SYS QRC faders, Companion deck & Automation Rules.', defaultW: 6, defaultH: 6, roomScoped: false },
+  { category: 'Stage & Video', type: 'rf-wireless', label: 'Shure & Sennheiser RF Monitor', description: 'Live transmitter battery, RF dBm, frequency & audio peak.', defaultW: 4, defaultH: 6, roomScoped: false },
+  { category: 'Stage & Video', type: 'stage-gear', label: 'Mic, IEM & Stage Gear Roster', description: 'Team members mapped to RF packs, mics, and IEM mixes.', defaultW: 6, defaultH: 6, roomScoped: true },
+  { category: 'Stage & Video', type: 'video-monitor', label: 'NDI / RTMP / Resi Video Feeds', description: 'Low-latency video feed status, bitrate, and NDI discovery.', defaultW: 6, defaultH: 5, roomScoped: false },
+  { category: 'Broadcast & System', type: 'broadcast-metrics', label: 'YouTube, Facebook & Resi Metrics', description: 'Live concurrent viewers and Resi encoder buffer health.', defaultW: 6, defaultH: 5, roomScoped: false },
+  { category: 'Broadcast & System', type: 'comms-transcript', label: 'ProdCom Live Comms Transcript', description: 'Scrolling headset transcription from ProdCom or ASIO STT.', defaultW: 6, defaultH: 5, roomScoped: false },
+  { category: 'Broadcast & System', type: 'plugin-widget', label: 'Sandboxed Plugin Output', description: 'Displays live widgets from installed community plugins.', defaultW: 4, defaultH: 4, roomScoped: false },
+  { category: 'Broadcast & System', type: 'system-status', label: 'System & LAN Displays', description: 'Server uptime, connected LAN screens, and display URLs.', defaultW: 4, defaultH: 5, roomScoped: false },
 ];
 
 const SCALE_BADGES: Record<OrganizationScale, { label: string; style: string }> = {
@@ -87,8 +93,12 @@ export function App() {
     setSelectedRoomId,
     currentOperator,
     authChecked,
+    isAdmin,
+    canOperateShow,
+    canOperateAudio,
     loginOperator,
     logoutOperator,
+    changeOwnPin,
     lastError,
     clearError,
     sendTimerCommand,
@@ -100,18 +110,29 @@ export function App() {
     createPreset,
     refreshAudioDevices,
     setAudioRoute,
+    deleteAudioRoute,
     toggleAudioSimulation,
     startAudioCapture,
     stopAudioCapture,
     resetAudioLeq,
     setRtaSmoothing,
     sendShowCommand,
+    toggleChecklistItem,
+    resetChecklist,
+    addProductionNote,
+    updateNoteSeverity,
   } = useDashboardState();
 
   const initialQuery = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
+    const modeParam = params.get('mode');
     return {
-      mode: params.get('mode') === 'stage' ? ('stage' as const) : ('console' as const),
+      mode:
+        modeParam === 'stage'
+          ? ('stage' as const)
+          : modeParam === 'caller'
+            ? ('caller' as const)
+            : ('console' as const),
       readonly: params.get('readonly') === '1',
       room: params.get('room'),
       preset: params.get('preset'),
@@ -119,7 +140,7 @@ export function App() {
   }, []);
 
   const nowMs = useSyncedClock(clockOffsetMs, 100);
-  const [viewMode, setViewMode] = useState<'console' | 'stage'>(initialQuery.mode);
+  const [viewMode, setViewMode] = useState<'console' | 'caller' | 'stage'>(initialQuery.mode);
   const [urlParamsApplied, setUrlParamsApplied] = useState(false);
 
   const [showAddModal, setShowAddModal] = useState(false);
@@ -128,8 +149,10 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authPreferAdmin, setAuthPreferAdmin] = useState(false);
   const [showStageMessageModal, setShowStageMessageModal] = useState(false);
   const [showSavePresetModal, setShowSavePresetModal] = useState(false);
+  const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
   const [wizardAutoChecked, setWizardAutoChecked] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [toast, setToast] = useState<{ kind: 'info' | 'error'; message: string } | null>(null);
@@ -185,7 +208,7 @@ export function App() {
   // Live production keyboard transport shortcuts (Space = Start/Pause, ArrowLeft/Right = Prev/Next cue)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (anyModalOpen || viewMode === 'stage' || !snapshot) return;
+      if (anyModalOpen || viewMode === 'stage' || !snapshot || !canOperateShow) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (
@@ -214,7 +237,12 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [anyModalOpen, viewMode, snapshot, selectedRoomId, sendTimerCommand]);
+  }, [anyModalOpen, viewMode, snapshot, canOperateShow, selectedRoomId, sendTimerCommand]);
+
+  const openAuthPrompt = (preferAdmin = false) => {
+    setAuthPreferAdmin(preferAdmin);
+    setShowAuthModal(true);
+  };
 
   const toggleFullscreen = async () => {
     try {
@@ -231,6 +259,10 @@ export function App() {
   };
 
   const handleAddWidget = (item: (typeof WIDGET_CATALOG)[number]) => {
+    if (!isAdmin) {
+      openAuthPrompt(true);
+      return;
+    }
     if (!activePreset || activePreset.isLocked) return;
     const id = `w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const nextWidget: WidgetInstance = {
@@ -266,6 +298,10 @@ export function App() {
   };
 
   const handleImportPreset = async (file: File) => {
+    if (!isAdmin) {
+      openAuthPrompt(true);
+      return;
+    }
     try {
       const parsed = JSON.parse(await file.text()) as {
         name?: string;
@@ -277,14 +313,16 @@ export function App() {
       if (!parsed.name || !Array.isArray(parsed.widgets)) {
         throw new Error('Invalid preset JSON format');
       }
-      await createPreset({
+      const res = await createPreset({
         name: `${parsed.name} (Imported)`,
         role: parsed.role ?? 'Custom Operator',
         description: parsed.description ?? 'Imported dashboard preset',
         roomScope: parsed.roomScope ?? 'single',
         widgets: parsed.widgets,
       });
-      setToast({ kind: 'info', message: `Imported preset "${parsed.name}".` });
+      if (res) {
+        setToast({ kind: 'info', message: `Imported preset "${parsed.name}".` });
+      }
     } catch (err) {
       setToast({
         kind: 'error',
@@ -295,9 +333,11 @@ export function App() {
 
   if (!snapshot || !activePreset) {
     return (
-      <div className="flex h-screen w-screen flex-col items-center justify-center gap-3 bg-[#050608] text-slate-300">
-        <Radio className="h-8 w-8 animate-pulse text-sky-400" />
-        <div className="font-mono text-sm">
+      <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 bg-[#05070c] text-slate-300">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-sky-500/30 bg-sky-500/10 shadow-[0_0_40px_rgba(56,189,248,0.2)]">
+          <Radio className="h-7 w-7 animate-pulse text-sky-400" />
+        </div>
+        <div className="font-mono text-sm tracking-wide">
           Connecting to All Access Core Server ({connectionState})...
         </div>
       </div>
@@ -307,57 +347,63 @@ export function App() {
   const activeRoom = snapshot.rooms.find((r) => r.id === selectedRoomId) ?? snapshot.rooms[0];
   const activeTimer = snapshot.timersByRoom[selectedRoomId];
   const activeItems = snapshot.serviceItemsByRoom[selectedRoomId] ?? [];
+  const activeChecklist = snapshot.checklistsByRoom[selectedRoomId] ?? [];
   const activeStageMessage = snapshot.stageMessagesByRoom[selectedRoomId] ?? null;
   const scaleBadge = SCALE_BADGES[snapshot.orgSettings.scaleTier];
   const criticalAlerts = snapshot.alerts.filter((a) => a.severity === 'crit');
   const firstAlert = criticalAlerts[0] ?? snapshot.alerts[0] ?? null;
+  const wallTimeStr = new Date(nowMs).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 
   if (viewMode === 'stage' && !authGateRequired) {
     return (
-      <>
-        <StageConfidenceView
-          room={activeRoom}
-          timer={activeTimer}
-          items={activeItems}
-          stageMessage={activeStageMessage}
-          nowMs={nowMs}
-          readOnly={initialQuery.readonly}
-          onExitStageView={initialQuery.readonly ? undefined : () => setViewMode('console')}
-        />
-      </>
+      <StageConfidenceView
+        room={activeRoom}
+        timer={activeTimer}
+        items={activeItems}
+        stageMessage={activeStageMessage}
+        nowMs={nowMs}
+        readOnly={initialQuery.readonly}
+        onExitStageView={initialQuery.readonly ? undefined : () => setViewMode('console')}
+      />
     );
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#050608] text-slate-100">
-      <header className="sticky top-0 z-30 border-b border-[#18202c] bg-[#080b10]/95 backdrop-blur">
-        {/* Command Row 1: Identity, Scale, Room, View Switcher & Operator Session */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#121822] px-3 py-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded border border-sky-500/40 bg-sky-500/15 font-mono text-xs font-bold text-sky-300">
+    <div className="flex min-h-screen flex-col text-slate-100">
+      <header className="studio-header-bar sticky top-0 z-30">
+        {/* Top Row: Brand, Org Scale, Live Rooms, View Mode & Operator Session */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-2">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-cyan-400/40 bg-gradient-to-br from-sky-500/25 to-indigo-500/25 font-mono text-xs font-extrabold text-cyan-200 shadow-[0_0_20px_rgba(56,189,248,0.18)]">
                 AA
               </div>
               <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold tracking-wider text-slate-100">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold tracking-wide text-slate-100">
                     {snapshot.orgSettings.organizationName}
                   </span>
                   <span
-                    className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${scaleBadge.style}`}
+                    className={`rounded-full border px-2 py-0.5 font-mono text-[9px] font-bold uppercase ${scaleBadge.style}`}
                     title="Organization Production Scale Tier"
                   >
                     {scaleBadge.label}
                   </span>
                 </div>
-                <div className="font-mono text-[10px] text-slate-500">
-                  ALL ACCESS SHOW CONTROL · v{snapshot.health.serverVersion}
+                <div className="flex items-center gap-2 font-mono text-[10px] text-slate-500">
+                  <span>SHOW CONTROL · v{snapshot.health.serverVersion}</span>
+                  <span>·</span>
+                  <span className="tabular-nums text-slate-400">{wallTimeStr}</span>
                 </div>
               </div>
             </div>
 
             <div
-              className={`flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
                 connectionState === 'connected'
                   ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                   : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
@@ -371,10 +417,39 @@ export function App() {
               {connectionState === 'connected' ? 'LIVE BUS' : 'RECONNECTING'}
             </div>
 
+            {/* Room Quick Switcher Pills */}
+            {snapshot.rooms.length <= 4 ? (
+              <div className="hidden items-center gap-1 rounded-xl border border-white/[0.06] bg-black/30 p-0.5 md:flex">
+                {snapshot.rooms.map((room) => {
+                  const selected = room.id === selectedRoomId;
+                  return (
+                    <button
+                      key={room.id}
+                      type="button"
+                      onClick={() => setSelectedRoomId(room.id)}
+                      className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+                        selected
+                          ? 'bg-white/[0.1] text-white shadow-sm'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: room.color }}
+                      />
+                      {room.name}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
             <select
               value={selectedRoomId}
               onChange={(e) => setSelectedRoomId(e.target.value)}
-              className="rounded border border-[#1e2633] bg-[#0e131b] px-2 py-1 text-xs font-medium text-slate-200 focus:border-sky-500 focus:outline-none"
+              className={`studio-input px-2.5 py-1 text-xs font-medium ${
+                snapshot.rooms.length <= 4 ? 'md:hidden' : ''
+              }`}
             >
               {snapshot.rooms.map((room) => (
                 <option key={room.id} value={room.id}>
@@ -384,38 +459,50 @@ export function App() {
             </select>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Console / Stage View Mode Switcher */}
-            <div className="flex rounded border border-[#1e2633] bg-[#0b0e14] p-0.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Segmented View Mode Switcher */}
+            <div className="flex rounded-xl border border-white/[0.08] bg-black/40 p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => setViewMode('console')}
-                className={`flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition-colors ${
                   viewMode === 'console'
-                    ? 'bg-sky-500/20 text-sky-200'
+                    ? 'bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <LayoutDashboard className="h-3 w-3" /> Console
+                <LayoutDashboard className="h-3.5 w-3.5" /> Console
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('caller')}
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                  viewMode === 'caller'
+                    ? 'bg-sky-500/20 text-sky-100 ring-1 ring-sky-400/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+                title="Focused Show Caller / Director transport console"
+              >
+                <Clapperboard className="h-3.5 w-3.5" /> Show Caller
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('stage')}
-                className="flex items-center gap-1 rounded px-2 py-0.5 font-medium text-slate-400 hover:text-slate-200"
-                title="Switch to full-screen Stage Confidence Clock view"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium text-slate-400 transition-colors hover:text-slate-200"
+                title="Switch to full-screen Stage Confidence screen"
               >
-                <Monitor className="h-3 w-3" /> Stage View
+                <Monitor className="h-3.5 w-3.5" /> Stage Screen
               </button>
             </div>
 
-            {/* Stage Message Trigger */}
             <button
               type="button"
+              disabled={!canOperateShow}
               onClick={() => setShowStageMessageModal(true)}
-              className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
                 activeStageMessage?.text
-                  ? 'border-amber-500/50 bg-amber-500/20 text-amber-200'
-                  : 'border-[#1e2633] bg-[#111620] text-sky-300 hover:bg-[#1a2230]'
+                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-100'
+                  : 'border-white/10 bg-white/[0.04] text-sky-200 hover:bg-white/[0.08]'
               }`}
               title="Send flash or info alert to stage confidence screens"
             >
@@ -423,31 +510,47 @@ export function App() {
               Stage Msg
             </button>
 
-            {/* Operator Session Pill */}
+            {/* Operator Role & Admin Session Chip */}
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setShowAuthModal(true)}
-                className="flex items-center gap-1.5 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs text-slate-200 hover:border-sky-500/40"
-                title="Switch operator or unlock with PIN"
+                onClick={() => openAuthPrompt(false)}
+                className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition-colors ${
+                  isAdmin
+                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25'
+                    : 'border-white/10 bg-white/[0.04] text-slate-200 hover:border-sky-400/40'
+                }`}
+                title="Switch operator or unlock Admin backend controls"
               >
-                <KeyRound className="h-3.5 w-3.5 text-sky-400" />
+                {isAdmin ? (
+                  <Crown className="h-3.5 w-3.5 text-amber-400" />
+                ) : (
+                  <KeyRound className="h-3.5 w-3.5 text-sky-400" />
+                )}
                 {currentOperator ? (
                   <>
                     <span className="font-semibold">{currentOperator.displayName}</span>
-                    <span className="rounded bg-sky-500/15 px-1 font-mono text-[9px] uppercase text-sky-300">
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                        isAdmin
+                          ? 'bg-amber-400/25 text-amber-200'
+                          : 'bg-sky-500/20 text-sky-200'
+                      }`}
+                    >
                       {currentOperator.role}
                     </span>
                   </>
                 ) : (
-                  <span className="text-slate-400">Station Sign In</span>
+                  <span className="flex items-center gap-1 text-slate-300">
+                    <Lock className="h-3 w-3 text-amber-400" /> Sign In (Backend Locked)
+                  </span>
                 )}
               </button>
               {currentOperator && (
                 <button
                   type="button"
                   onClick={() => void logoutOperator()}
-                  className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-400 hover:text-red-300"
+                  className="rounded-xl border border-white/10 bg-white/[0.04] p-1.5 text-slate-400 hover:text-red-300"
                   title="Sign out operator"
                 >
                   <LogOut className="h-3.5 w-3.5" />
@@ -458,7 +561,7 @@ export function App() {
             <button
               type="button"
               onClick={toggleFullscreen}
-              className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
+              className="rounded-xl border border-white/10 bg-white/[0.04] p-1.5 text-slate-300 hover:bg-white/[0.08]"
               title="Toggle fullscreen"
             >
               {isFullscreen ? (
@@ -470,13 +573,13 @@ export function App() {
           </div>
         </div>
 
-        {/* Command Row 2: Station Presets, Live Alerts Strip & Tools */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+        {/* Bottom Command Sub-Bar: Presets, Admin Layout Tools, Live Alerts & System Modals */}
+        <div className="relative flex flex-wrap items-center justify-between gap-2 px-4 py-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <select
               value={activePreset.id}
               onChange={(e) => activatePreset(e.target.value)}
-              className="rounded border border-[#1e2633] bg-[#0e131b] px-2.5 py-1 text-xs font-semibold text-sky-200 focus:border-sky-500 focus:outline-none"
+              className="studio-input px-2.5 py-1 text-xs font-semibold text-sky-200"
             >
               {snapshot.presets.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -487,16 +590,27 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => togglePresetLock(activePreset.id, !activePreset.isLocked)}
-              className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${
-                activePreset.isLocked
-                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-                  : 'border-[#1e2633] bg-[#111620] text-slate-300 hover:bg-[#1a2230]'
+              onClick={() =>
+                isAdmin
+                  ? togglePresetLock(activePreset.id, !activePreset.isLocked)
+                  : openAuthPrompt(true)
+              }
+              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                !isAdmin
+                  ? 'border-white/[0.06] bg-white/[0.02] text-slate-500 hover:text-amber-300'
+                  : activePreset.isLocked
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                    : 'border-white/10 bg-white/[0.04] text-slate-200 hover:bg-white/[0.08]'
               }`}
+              title={
+                isAdmin
+                  ? 'Lock or unlock widget drag & resize'
+                  : 'Admin login required to unlock or edit preset layouts'
+              }
             >
-              {activePreset.isLocked ? (
+              {activePreset.isLocked || !isAdmin ? (
                 <>
-                  <Lock className="h-3.5 w-3.5" /> Locked
+                  <Lock className="h-3.5 w-3.5" /> {isAdmin ? 'Locked' : 'Admin Layout Lock'}
                 </>
               ) : (
                 <>
@@ -505,64 +619,69 @@ export function App() {
               )}
             </button>
 
-            <button
-              type="button"
-              disabled={activePreset.isLocked}
-              onClick={() => setShowAddModal(true)}
-              className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Widget
-            </button>
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  disabled={activePreset.isLocked}
+                  onClick={() => setShowAddModal(true)}
+                  className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Widget
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setShowSavePresetModal(true)}
-              className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
-              title="Save layout as new preset"
-            >
-              <Save className="h-3.5 w-3.5" />
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSavePresetModal(true)}
+                  className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-300 hover:bg-white/[0.08]"
+                  title="Save layout as new preset (Admin)"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                </button>
 
-            <button
-              type="button"
-              onClick={handleExportPreset}
-              className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
-              title="Export preset JSON"
-            >
-              <Download className="h-3.5 w-3.5" />
-            </button>
+                <button
+                  type="button"
+                  onClick={handleExportPreset}
+                  className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-300 hover:bg-white/[0.08]"
+                  title="Export preset JSON"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </button>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="rounded border border-[#1e2633] bg-[#111620] p-1.5 text-slate-300 hover:bg-[#1a2230]"
-              title="Import preset JSON"
-            >
-              <Upload className="h-3.5 w-3.5" />
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleImportPreset(file);
-                e.target.value = '';
-              }}
-            />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-300 hover:bg-white/[0.08]"
+                  title="Import preset JSON (Admin)"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handleImportPreset(file);
+                    e.target.value = '';
+                  }}
+                />
+              </>
+            )}
           </div>
 
-          {/* Live Alerts Telemetry Strip */}
+          {/* Live Alerts Telemetry Pill */}
           <div className="flex min-w-0 flex-1 items-center justify-center px-2">
             {firstAlert ? (
-              <div
-                className={`flex max-w-full items-center gap-2 rounded border px-2.5 py-0.5 font-mono text-[10px] ${
+              <button
+                type="button"
+                onClick={() => setShowAlertsDrawer((v) => !v)}
+                className={`flex max-w-full items-center gap-2 rounded-full border px-3 py-0.5 font-mono text-[10px] transition-colors ${
                   firstAlert.severity === 'crit'
-                    ? 'border-red-500/50 bg-red-950/50 text-red-200'
-                    : 'border-amber-500/40 bg-amber-950/40 text-amber-200'
+                    ? 'border-red-500/50 bg-red-950/60 text-red-200 hover:bg-red-950/80'
+                    : 'border-amber-500/40 bg-amber-950/40 text-amber-200 hover:bg-amber-950/60'
                 }`}
-                title={snapshot.alerts.map((a) => `${a.source}: ${a.message}`).join(' | ')}
               >
                 {firstAlert.severity === 'crit' ? (
                   <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-red-400" />
@@ -573,13 +692,13 @@ export function App() {
                   [{firstAlert.source}] {firstAlert.message}
                 </span>
                 {snapshot.alerts.length > 1 && (
-                  <span className="shrink-0 rounded bg-black/40 px-1 font-bold">
+                  <span className="shrink-0 rounded-full bg-black/40 px-1.5 font-bold">
                     +{snapshot.alerts.length - 1}
                   </span>
                 )}
-              </div>
+              </button>
             ) : (
-              <div className="hidden items-center gap-1.5 rounded border border-emerald-500/20 bg-emerald-950/20 px-2.5 py-0.5 font-mono text-[10px] text-emerald-300/90 md:flex">
+              <div className="hidden items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-950/20 px-3 py-0.5 font-mono text-[10px] text-emerald-300/90 lg:flex">
                 <CheckCircle2 className="h-3 w-3 text-emerald-400" />
                 ALL TELEMETRY NOMINAL · SPACE PLAY/PAUSE · ←/→ CUE
               </div>
@@ -590,15 +709,15 @@ export function App() {
             <button
               type="button"
               onClick={() => setShowAnalytics(true)}
-              className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-[#1a2230]"
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-white/[0.08]"
             >
-              <BarChart3 className="h-3.5 w-3.5" /> Reports
+              <BarChart3 className="h-3.5 w-3.5" /> Reports & Audit
             </button>
 
             <button
               type="button"
               onClick={() => setShowPlugins(true)}
-              className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs font-medium text-purple-300 hover:bg-[#1a2230]"
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-purple-300 hover:bg-white/[0.08]"
             >
               <Puzzle className="h-3.5 w-3.5" /> Plugins ({snapshot.plugins.length})
             </button>
@@ -606,17 +725,50 @@ export function App() {
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              className="flex items-center gap-1 rounded border border-[#1e2633] bg-[#111620] px-2.5 py-1 text-xs font-medium text-sky-300 hover:bg-[#1a2230]"
-              title="Open Settings, Scale Tier, Operators & Integration Links"
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-white/[0.08]"
+              title={isAdmin ? 'Open Backend Settings' : 'View Settings (Admin required to edit)'}
             >
+              {!isAdmin && <Lock className="h-3 w-3 text-amber-400" />}
               <Settings className="h-3.5 w-3.5" /> Settings
             </button>
           </div>
+
+          {showAlertsDrawer && snapshot.alerts.length > 0 && (
+            <div className="studio-card absolute left-1/2 top-full z-40 mt-1 w-full max-w-md -translate-x-1/2 rounded-xl p-3 shadow-2xl">
+              <div className="mb-2 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-200">
+                <span>Active Telemetry Alerts ({snapshot.alerts.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setShowAlertsDrawer(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                {snapshot.alerts.map((a) => (
+                  <div
+                    key={a.id}
+                    className={`rounded-lg border px-2.5 py-1.5 ${
+                      a.severity === 'crit'
+                        ? 'border-red-500/40 bg-red-950/35 text-red-200'
+                        : 'border-amber-500/35 bg-amber-950/25 text-amber-200'
+                    }`}
+                  >
+                    <span className="mr-1.5 font-mono text-[10px] font-bold uppercase">
+                      [{a.source}]
+                    </span>
+                    {a.message}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
       {lastError && (
-        <div className="flex items-center justify-between border-b border-red-500/40 bg-red-500/15 px-4 py-1.5 text-xs text-red-200">
+        <div className="flex items-center justify-between border-b border-red-500/40 bg-red-950/50 px-4 py-1.5 text-xs text-red-200">
           <span>{lastError}</span>
           <button type="button" onClick={clearError} className="font-mono underline">
             Dismiss
@@ -626,71 +778,109 @@ export function App() {
 
       {toast && (
         <div
-          className={`fixed bottom-4 right-4 z-50 flex items-center gap-2.5 rounded-lg border px-3.5 py-2 text-xs shadow-xl ${
+          className={`fixed bottom-4 right-4 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md ${
             toast.kind === 'error'
               ? 'border-red-500/50 bg-red-950/90 text-red-100'
               : 'border-emerald-500/40 bg-[#0b1512]/95 text-emerald-100'
           }`}
         >
           <span>{toast.message}</span>
-          <button type="button" onClick={() => setToast(null)} className="text-slate-400 hover:text-white">
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="text-slate-400 hover:text-white"
+          >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      <main className="flex-1 overflow-x-hidden">
-        <DashboardGrid
-          preset={activePreset}
-          snapshot={snapshot}
-          selectedRoomId={selectedRoomId}
+      {viewMode === 'caller' ? (
+        <ShowCallerView
+          room={activeRoom}
+          timer={activeTimer}
+          items={activeItems}
+          checklist={activeChecklist}
+          proPresenter={snapshot.proPresenter}
+          stageMessage={activeStageMessage}
+          alerts={snapshot.alerts}
           nowMs={nowMs}
-          onSelectRoom={setSelectedRoomId}
+          canOperateShow={canOperateShow}
           onTimerCommand={sendTimerCommand}
-          onSaveWidgets={(widgets) => saveLayout(activePreset.id, widgets)}
-          onRefreshAudio={refreshAudioDevices}
-          onToggleAudioSimulation={toggleAudioSimulation}
-          onStartAudioCapture={startAudioCapture}
-          onStopAudioCapture={stopAudioCapture}
-          onResetLeq={resetAudioLeq}
-          onSaveAudioRoute={setAudioRoute}
-          onChangeRtaSmoothing={setRtaSmoothing}
-          onShowCommand={sendShowCommand}
+          onProPresenterCommand={(action) =>
+            sendShowCommand({ target: 'propresenter', action, roomId: selectedRoomId })
+          }
           onOpenStageMessage={() => setShowStageMessageModal(true)}
+          onQuickStageFlash={(rid, text, level) =>
+            sendStageMessage(rid, text, level, true, currentOperator?.displayName ?? 'TD')
+          }
           onClearStageMessage={clearStageMessage}
         />
-      </main>
+      ) : (
+        <main className="flex-1 overflow-x-hidden">
+          <DashboardGrid
+            preset={activePreset}
+            snapshot={snapshot}
+            selectedRoomId={selectedRoomId}
+            nowMs={nowMs}
+            isAdmin={isAdmin}
+            canOperateShow={canOperateShow}
+            canOperateAudio={canOperateAudio}
+            onSelectRoom={setSelectedRoomId}
+            onTimerCommand={sendTimerCommand}
+            onSaveWidgets={(widgets) => saveLayout(activePreset.id, widgets)}
+            onRefreshAudio={refreshAudioDevices}
+            onToggleAudioSimulation={toggleAudioSimulation}
+            onStartAudioCapture={startAudioCapture}
+            onStopAudioCapture={stopAudioCapture}
+            onResetLeq={resetAudioLeq}
+            onSaveAudioRoute={setAudioRoute}
+            onDeleteAudioRoute={deleteAudioRoute}
+            onChangeRtaSmoothing={setRtaSmoothing}
+            onShowCommand={sendShowCommand}
+            onOpenStageMessage={() => setShowStageMessageModal(true)}
+            onClearStageMessage={clearStageMessage}
+            onToggleChecklist={toggleChecklistItem}
+            onResetChecklist={resetChecklist}
+            onAddNote={addProductionNote}
+            onUpdateNoteSeverity={updateNoteSeverity}
+          />
+        </main>
+      )}
 
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-lg border border-[#1e2633] bg-[#0b0e14] p-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#18202c] pb-2.5">
+      {showAddModal && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
+          <div className="studio-card flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl p-5">
+            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <div>
                 <h2 className="text-sm font-bold uppercase tracking-wider text-slate-100">
                   Add Widget to {activePreset.name}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  All 16 production modules snap to the 12-column grid.
+                  18 modular production cards snap cleanly to the 12-column grid.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="rounded border border-[#1e2633] px-2 py-1 text-xs text-slate-400 hover:text-slate-100"
+                className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs text-slate-300 hover:text-white"
               >
                 Close
               </button>
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-2 overflow-auto sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-2.5 overflow-auto sm:grid-cols-2">
               {WIDGET_CATALOG.map((item) => (
                 <button
                   key={item.type}
                   type="button"
                   onClick={() => handleAddWidget(item)}
-                  className="flex flex-col items-start gap-1 rounded-md border border-[#1e2633] bg-[#080b10] p-3 text-left hover:border-sky-500/50 hover:bg-[#0e1522]"
+                  className="studio-inset flex flex-col items-start gap-1 rounded-xl p-3 text-left transition-colors hover:border-sky-400/50 hover:bg-sky-500/10"
                 >
-                  <span className="text-xs font-semibold text-sky-300">{item.label}</span>
+                  <span className="font-mono text-[9px] uppercase tracking-wider text-slate-500">
+                    {item.category}
+                  </span>
+                  <span className="text-xs font-semibold text-sky-200">{item.label}</span>
                   <span className="text-[11px] text-slate-400">{item.description}</span>
                 </button>
               ))}
@@ -700,17 +890,35 @@ export function App() {
       )}
 
       {showAnalytics && (
-        <AnalyticsModal roomId={selectedRoomId} onClose={() => setShowAnalytics(false)} />
+        <AnalyticsModal
+          roomId={selectedRoomId}
+          notes={snapshot.productionNotes}
+          auditLog={snapshot.auditLog}
+          isAdmin={isAdmin}
+          onClose={() => setShowAnalytics(false)}
+        />
       )}
 
-      {showPlugins && <PluginsModal onClose={() => setShowPlugins(false)} />}
+      {showPlugins && (
+        <PluginsModal
+          isAdmin={isAdmin}
+          onOpenAuth={() => {
+            setShowPlugins(false);
+            openAuthPrompt(true);
+          }}
+          onClose={() => setShowPlugins(false)}
+        />
+      )}
 
       {showSettings && (
         <SettingsModal
           snapshot={snapshot}
+          isAdmin={isAdmin}
+          currentOperator={currentOperator}
           onSaveAudioRoute={setAudioRoute}
           onRefreshAudio={refreshAudioDevices}
           onOpenWizard={() => setShowWizard(true)}
+          onOpenAuth={() => openAuthPrompt(true)}
           onClose={() => setShowSettings(false)}
         />
       )}
@@ -718,6 +926,8 @@ export function App() {
       {showWizard && (
         <SetupWizardModal
           snapshot={snapshot}
+          isAdmin={isAdmin}
+          onOpenAuth={() => openAuthPrompt(true)}
           onActivatePreset={activatePreset}
           onSaveAudioRoute={setAudioRoute}
           onClose={() => setShowWizard(false)}
@@ -736,18 +946,20 @@ export function App() {
         />
       )}
 
-      {showSavePresetModal && (
+      {showSavePresetModal && isAdmin && (
         <SavePresetModal
           defaultName={`${activePreset.name} Copy`}
           onConfirm={async (name) => {
-            await createPreset({
+            const res = await createPreset({
               name,
               role: activePreset.role,
               description: activePreset.description,
               roomScope: activePreset.roomScope,
               widgets: activePreset.widgets,
             });
-            setToast({ kind: 'info', message: `Saved new preset "${name}".` });
+            if (res) {
+              setToast({ kind: 'info', message: `Saved new preset "${name}".` });
+            }
           }}
           onClose={() => setShowSavePresetModal(false)}
         />
@@ -757,8 +969,18 @@ export function App() {
         <OperatorAuthModal
           operators={snapshot.operators}
           required={authGateRequired}
+          currentOperator={currentOperator}
+          preferAdmin={authPreferAdmin}
           onLogin={loginOperator}
-          onClose={authGateRequired ? undefined : () => setShowAuthModal(false)}
+          onChangePin={changeOwnPin}
+          onClose={
+            authGateRequired
+              ? undefined
+              : () => {
+                  setAuthPreferAdmin(false);
+                  setShowAuthModal(false);
+                }
+          }
         />
       )}
     </div>

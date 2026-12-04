@@ -10,7 +10,7 @@ export function BroadcastMetricsWidget({ metrics }: BroadcastMetricsWidgetProps)
 
   return (
     <div className="flex h-full flex-col justify-between gap-2.5">
-      <div className="flex items-center justify-between rounded border border-sky-500/30 bg-sky-500/10 px-3 py-2">
+      <div className="flex items-center justify-between rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5">
         <div>
           <div className="font-mono text-[10px] uppercase text-sky-300">
             Total Concurrent Live Viewers
@@ -22,8 +22,8 @@ export function BroadcastMetricsWidget({ metrics }: BroadcastMetricsWidgetProps)
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <div className="rounded border border-[#18202c] bg-[#080b10] p-2.5">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="studio-inset rounded-xl p-3">
           <div className="flex items-center justify-between font-mono text-[10px]">
             <span className="font-bold text-red-400">YOUTUBE</span>
             <span className="text-emerald-400">{metrics.youtube.status.toUpperCase()}</span>
@@ -36,7 +36,7 @@ export function BroadcastMetricsWidget({ metrics }: BroadcastMetricsWidgetProps)
           </div>
         </div>
 
-        <div className="rounded border border-[#18202c] bg-[#080b10] p-2.5">
+        <div className="studio-inset rounded-xl p-3">
           <div className="flex items-center justify-between font-mono text-[10px]">
             <span className="font-bold text-blue-400">FACEBOOK</span>
             <span className="text-emerald-400">{metrics.facebook.status.toUpperCase()}</span>
@@ -49,7 +49,7 @@ export function BroadcastMetricsWidget({ metrics }: BroadcastMetricsWidgetProps)
           </div>
         </div>
 
-        <div className="rounded border border-[#18202c] bg-[#080b10] p-2.5">
+        <div className="studio-inset rounded-xl p-3">
           <div className="flex items-center justify-between font-mono text-[10px]">
             <span className="font-bold text-emerald-400">RESI</span>
             <span className="text-emerald-400">

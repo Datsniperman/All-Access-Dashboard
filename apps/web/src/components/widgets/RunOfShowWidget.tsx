@@ -27,12 +27,14 @@ import {
   type ServiceItemType,
   type TimerAction,
 } from '@all-access/protocol';
+import { apiFetch } from '../../lib/api';
 
 interface RunOfShowWidgetProps {
   room?: Room;
   timer?: RoomTimerState;
   items: ServiceItem[];
   pcoLive: PcoLiveStatus;
+  canOperate?: boolean;
   onCommand: (roomId: string, action: TimerAction) => void;
   onSyncPcoDemo: (roomId: string) => void;
 }
@@ -57,6 +59,7 @@ export function RunOfShowWidget({
   timer,
   items,
   pcoLive,
+  canOperate = true,
   onCommand,
 }: RunOfShowWidgetProps) {
   const [serviceTypes, setServiceTypes] = useState<PcoServiceType[]>([]);
@@ -83,7 +86,7 @@ export function RunOfShowWidget({
   useEffect(() => {
     void (async () => {
       try {
-        const res = await fetch('/api/pco/service-types');
+        const res = await apiFetch('/api/pco/service-types');
         if (res.ok) {
           const data = (await res.json()) as {
             mode: 'live' | 'demo';
@@ -105,7 +108,7 @@ export function RunOfShowWidget({
     if (!selectedServiceType) return;
     void (async () => {
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `/api/pco/plans?serviceTypeId=${encodeURIComponent(selectedServiceType)}`,
         );
         if (res.ok) {
@@ -132,9 +135,10 @@ export function RunOfShowWidget({
   }
 
   const handlePullSelected = async () => {
+    if (!canOperate) return;
     setSyncing(true);
     try {
-      await fetch('/api/pco/sync', {
+      await apiFetch('/api/pco/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -152,9 +156,10 @@ export function RunOfShowWidget({
   };
 
   const handleAutoPullNextWeek = async () => {
+    if (!canOperate) return;
     setSyncing(true);
     try {
-      const res = await fetch('/api/pco/auto-pull', {
+      const res = await apiFetch('/api/pco/auto-pull', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -172,7 +177,8 @@ export function RunOfShowWidget({
   };
 
   const handleTakeControl = async () => {
-    await fetch('/api/pco/live/take-control', {
+    if (!canOperate) return;
+    await apiFetch('/api/pco/live/take-control', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ roomId: room.id }),
@@ -212,7 +218,7 @@ export function RunOfShowWidget({
     try {
       const plannedDurationSec = Math.max(5, cueMinutes * 60 + cueSeconds);
       const parsedBpm = Number(cueBpm);
-      await fetch(`/api/rooms/${encodeURIComponent(room.id)}/items`, {
+      await apiFetch(`/api/rooms/${encodeURIComponent(room.id)}/items`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -233,6 +239,7 @@ export function RunOfShowWidget({
   };
 
   const handleDeleteCue = async (itemId: string) => {
+    if (!canOperate) return;
     if (confirmDeleteId !== itemId) {
       setConfirmDeleteId(itemId);
       setTimeout(() => {
@@ -241,18 +248,19 @@ export function RunOfShowWidget({
       return;
     }
     setConfirmDeleteId(null);
-    await fetch(`/api/rooms/${encodeURIComponent(room.id)}/items/${encodeURIComponent(itemId)}`, {
+    await apiFetch(`/api/rooms/${encodeURIComponent(room.id)}/items/${encodeURIComponent(itemId)}`, {
       method: 'DELETE',
     });
   };
 
   const handleMoveCue = async (index: number, direction: -1 | 1) => {
+    if (!canOperate) return;
     const targetIndex = index + direction;
     if (targetIndex < 0 || targetIndex >= items.length) return;
     const reordered = [...items];
     const [moved] = reordered.splice(index, 1);
     reordered.splice(targetIndex, 0, moved);
-    await fetch(`/api/rooms/${encodeURIComponent(room.id)}/items/reorder`, {
+    await apiFetch(`/api/rooms/${encodeURIComponent(room.id)}/items/reorder`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ orderedIds: reordered.map((i) => i.id) }),
@@ -361,21 +369,23 @@ export function RunOfShowWidget({
         <span className="font-mono text-[10px] text-slate-400">
           {items.length} CUES · {formatClockMs(totalPlannedSec * 1000)} TOTAL PLANNED
         </span>
-        <button
-          type="button"
-          onClick={() => (editorOpen ? setEditorOpen(false) : openAddCue())}
-          className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
-        >
-          {editorOpen ? (
-            <>
-              <X className="h-3 w-3" /> Close Editor
-            </>
-          ) : (
-            <>
-              <Plus className="h-3 w-3" /> Add Cue
-            </>
-          )}
-        </button>
+        {canOperate && (
+          <button
+            type="button"
+            onClick={() => (editorOpen ? setEditorOpen(false) : openAddCue())}
+            className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+          >
+            {editorOpen ? (
+              <>
+                <X className="h-3 w-3" /> Close Editor
+              </>
+            ) : (
+              <>
+                <Plus className="h-3 w-3" /> Add Cue
+              </>
+            )}
+          </button>
+        )}
       </div>
 
       {editorOpen && (

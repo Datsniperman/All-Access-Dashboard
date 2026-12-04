@@ -15,10 +15,10 @@ export function RfWirelessWidget({ channels }: RfWirelessWidgetProps) {
         return (
           <div
             key={ch.id}
-            className={`rounded-md border px-2.5 py-2 ${
+            className={`rounded-xl border px-3 py-2.5 ${
               lowBatt
-                ? 'border-amber-500/50 bg-amber-500/10'
-                : 'border-[#18202c] bg-[#080b10]'
+                ? 'border-amber-500/50 bg-amber-950/25'
+                : 'studio-inset'
             }`}
           >
             <div className="flex items-center justify-between gap-2">

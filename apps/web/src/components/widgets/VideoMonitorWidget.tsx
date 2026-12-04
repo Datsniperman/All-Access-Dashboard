@@ -1,10 +1,13 @@
 import { useState } from 'react';
-import { Maximize2, Minimize2, Pin, Radar, Trash2, Video } from 'lucide-react';
+import { Lock, Maximize2, Minimize2, Pin, Radar, Trash2, Video } from 'lucide-react';
 import type { NdiDiscoveredSource, VideoFeedState } from '@all-access/protocol';
+import { apiFetch } from '../../lib/api';
 
 interface VideoMonitorWidgetProps {
   feeds: VideoFeedState[];
   ndiSources: NdiDiscoveredSource[];
+  isAdmin?: boolean;
+  canOperate?: boolean;
 }
 
 function getNdiStreamUrl(feed: VideoFeedState): string | null {
@@ -20,23 +23,30 @@ function getNdiStreamUrl(feed: VideoFeedState): string | null {
   return `/api/ndi/stream?name=${encodeURIComponent(name)}&url=${encodeURIComponent(hostPort)}`;
 }
 
-export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProps) {
+export function VideoMonitorWidget({
+  feeds,
+  ndiSources,
+  isAdmin = false,
+  canOperate = true,
+}: VideoMonitorWidgetProps) {
   const [scanning, setScanning] = useState(false);
   const [focusedFeedId, setFocusedFeedId] = useState<string | null>(null);
   const [failedStreams, setFailedStreams] = useState<Record<string, boolean>>({});
 
   const handleScanNdi = async () => {
+    if (!canOperate) return;
     setScanning(true);
     try {
-      await fetch('/api/ndi/scan', { method: 'POST' });
+      await apiFetch('/api/ndi/scan', { method: 'POST' });
     } finally {
       setTimeout(() => setScanning(false), 700);
     }
   };
 
   const handlePinSource = async (src: NdiDiscoveredSource) => {
+    if (!isAdmin) return;
     setFailedStreams((prev) => ({ ...prev, [src.id]: false }));
-    await fetch('/api/ndi/pin', {
+    await apiFetch('/api/ndi/pin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(src),
@@ -44,8 +54,9 @@ export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProp
   };
 
   const handleRemoveFeed = async (feedId: string) => {
+    if (!isAdmin) return;
     if (focusedFeedId === feedId) setFocusedFeedId(null);
-    await fetch(`/api/video/feeds/${encodeURIComponent(feedId)}`, { method: 'DELETE' });
+    await apiFetch(`/api/video/feeds/${encodeURIComponent(feedId)}`, { method: 'DELETE' });
   };
 
   const focusedFeed = focusedFeedId ? feeds.find((f) => f.id === focusedFeedId) : null;
@@ -116,19 +127,27 @@ export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProp
   return (
     <div className="flex h-full flex-col gap-3">
       {/* Live Network NDI Auto-Discovery Bar */}
-      <div className="rounded border border-[#18202c] bg-[#080b10] p-2">
+      <div className="studio-inset rounded-xl p-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase text-sky-300">
             <Radar className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
             LAN NDI Auto-Detect ({ndiSources.length} found)
           </div>
-          <button
-            type="button"
-            onClick={() => void handleScanNdi()}
-            className="rounded border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] text-sky-200 hover:bg-sky-500/25"
-          >
-            {scanning ? 'Scanning...' : 'Scan NDI'}
-          </button>
+          <div className="flex items-center gap-1.5">
+            {!isAdmin && (
+              <span className="flex items-center gap-1 font-mono text-[9px] text-slate-500">
+                <Lock className="h-2.5 w-2.5" /> Pinning Admin-only
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={!canOperate}
+              onClick={() => void handleScanNdi()}
+              className="rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-0.5 font-mono text-[10px] text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+            >
+              {scanning ? 'Scanning...' : 'Scan NDI'}
+            </button>
+          </div>
         </div>
 
         {ndiSources.length > 0 ? (
@@ -137,9 +156,14 @@ export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProp
               <button
                 key={src.id}
                 type="button"
+                disabled={!isAdmin}
                 onClick={() => void handlePinSource(src)}
-                className="flex items-center gap-1.5 rounded border border-[#1e2633] bg-[#0b0e14] px-2 py-1 text-[11px] text-slate-200 hover:border-sky-500/50"
-                title={`IP ${src.ip}:${src.port} (${src.groups}) — Click to pin live stream`}
+                className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1 text-[11px] text-slate-200 hover:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-50"
+                title={
+                  isAdmin
+                    ? `IP ${src.ip}:${src.port} (${src.groups}) — Click to pin live stream`
+                    : 'Admin login required to pin or edit video feeds'
+                }
               >
                 <Pin className="h-3 w-3 text-sky-400" />
                 <span>{src.name}</span>
@@ -149,7 +173,7 @@ export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProp
           </div>
         ) : (
           <div className="mt-1.5 text-[11px] text-slate-500">
-            Listening for <code className="text-slate-400">_ndi._tcp.local</code> and NDI Runtime sources. Start an NDI sender and click Scan NDI.
+            Listening for <code className="text-slate-400">_ndi._tcp.local</code> and NDI Runtime sources.
           </div>
         )}
       </div>
@@ -214,17 +238,19 @@ export function VideoMonitorWidget({ feeds, ndiSources }: VideoMonitorWidgetProp
                   <span className="rounded bg-black/70 p-1 text-slate-200" title="Expand">
                     <Maximize2 className="h-3 w-3" />
                   </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleRemoveFeed(feed.id);
-                    }}
-                    className="rounded bg-black/70 p-1 text-slate-400 hover:text-red-400"
-                    title="Remove feed"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleRemoveFeed(feed.id);
+                      }}
+                      className="rounded bg-black/70 p-1 text-slate-400 hover:text-red-400"
+                      title="Remove feed (Admin)"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
               </div>
 

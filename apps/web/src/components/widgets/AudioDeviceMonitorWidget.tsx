@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Activity, Mic, Plus, RefreshCw, Square, Trash2, Volume2, X } from 'lucide-react';
+import { Activity, Lock, Mic, Plus, RefreshCw, Square, Trash2, Volume2, X } from 'lucide-react';
 import type {
   AudioDeviceInfo,
   AudioDriverType,
@@ -8,6 +8,7 @@ import type {
   AudioRouteTarget,
   MidiPortInfo,
 } from '@all-access/protocol';
+import { apiFetch } from '../../lib/api';
 
 interface AudioDeviceMonitorWidgetProps {
   devices: AudioDeviceInfo[];
@@ -15,6 +16,8 @@ interface AudioDeviceMonitorWidgetProps {
   midiPorts: MidiPortInfo[];
   meters: AudioMetersFrame;
   engineStatus: string;
+  isAdmin?: boolean;
+  canOperateAudio?: boolean;
   onRefresh: () => void;
   onToggleSimulation: (enabled: boolean) => void;
   onStartCapture: (deviceId: string, sampleRate: number, bufferSize: number) => void;
@@ -29,6 +32,8 @@ export function AudioDeviceMonitorWidget({
   midiPorts,
   meters,
   engineStatus,
+  isAdmin = false,
+  canOperateAudio = true,
   onRefresh,
   onToggleSimulation,
   onStartCapture,
@@ -56,7 +61,7 @@ export function AudioDeviceMonitorWidget({
 
   const handleSaveNewRoute = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!routeLabel.trim()) return;
+    if (!isAdmin || !routeLabel.trim()) return;
     const newRoute: AudioRouteConfig = {
       id: `route-${Date.now().toString(36)}`,
       deviceId: routeDeviceId,
@@ -70,7 +75,7 @@ export function AudioDeviceMonitorWidget({
     if (onSaveRoute) {
       onSaveRoute(newRoute);
     } else {
-      await fetch('/api/audio/routes', {
+      await apiFetch('/api/audio/routes', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newRoute),
@@ -80,10 +85,11 @@ export function AudioDeviceMonitorWidget({
   };
 
   const handleRemoveRoute = async (routeId: string) => {
+    if (!isAdmin) return;
     if (onDeleteRoute) {
       onDeleteRoute(routeId);
     } else {
-      await fetch(`/api/audio/routes/${encodeURIComponent(routeId)}`, {
+      await apiFetch(`/api/audio/routes/${encodeURIComponent(routeId)}`, {
         method: 'DELETE',
       });
     }
@@ -146,16 +152,18 @@ export function AudioDeviceMonitorWidget({
           {isStreaming ? (
             <button
               type="button"
+              disabled={!canOperateAudio}
               onClick={onStopCapture}
-              className="flex items-center gap-1 rounded border border-red-500/40 bg-red-500/20 px-2 py-1 font-sans text-[11px] font-semibold text-red-200"
+              className="flex items-center gap-1 rounded-lg border border-red-500/40 bg-red-500/20 px-2.5 py-1 font-sans text-[11px] font-semibold text-red-200 disabled:opacity-40"
             >
               <Square className="h-3 w-3" /> Stop Live Mic
             </button>
           ) : (
             <button
               type="button"
+              disabled={!canOperateAudio}
               onClick={() => onStartCapture(selectedCaptureDevice, sampleRate, bufferSize)}
-              className="flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 font-sans text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+              className="flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-sans text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
             >
               <Mic className="h-3 w-3" /> Live Capture
             </button>
@@ -163,11 +171,12 @@ export function AudioDeviceMonitorWidget({
 
           <button
             type="button"
+            disabled={!canOperateAudio}
             onClick={() => onToggleSimulation(!isSimulating)}
-            className={`flex items-center gap-1 rounded border px-2 py-1 font-sans text-[11px] font-medium ${
+            className={`flex items-center gap-1 rounded-lg border px-2 py-1 font-sans text-[11px] font-medium disabled:opacity-40 ${
               isSimulating
                 ? 'border-sky-500/50 bg-sky-500/20 text-sky-200'
-                : 'border-[#232d3d] bg-[#111620] text-slate-300 hover:bg-[#1a2230]'
+                : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
             }`}
           >
             <Activity className="h-3 w-3" />
@@ -176,8 +185,9 @@ export function AudioDeviceMonitorWidget({
 
           <button
             type="button"
+            disabled={!canOperateAudio}
             onClick={onRefresh}
-            className="flex items-center gap-1 rounded border border-[#232d3d] bg-[#111620] px-2 py-1 font-sans text-[11px] text-slate-300 hover:bg-[#1a2230]"
+            className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 font-sans text-[11px] text-slate-300 hover:bg-white/[0.08] disabled:opacity-40"
             title="Re-enumerate Windows ASIO, WASAPI & MIDI devices"
           >
             <RefreshCw className="h-3 w-3" /> Scan
@@ -191,21 +201,27 @@ export function AudioDeviceMonitorWidget({
           <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
             Per-Channel Audio Routing Matrix ({meters.sampleRate / 1000} kHz)
           </div>
-          <button
-            type="button"
-            onClick={() => setAddingRoute((v) => !v)}
-            className="flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
-          >
-            {addingRoute ? (
-              <>
-                <X className="h-3 w-3" /> Cancel
-              </>
-            ) : (
-              <>
-                <Plus className="h-3 w-3" /> Add Route
-              </>
-            )}
-          </button>
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={() => setAddingRoute((v) => !v)}
+              className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+            >
+              {addingRoute ? (
+                <>
+                  <X className="h-3 w-3" /> Cancel
+                </>
+              ) : (
+                <>
+                  <Plus className="h-3 w-3" /> Add Route
+                </>
+              )}
+            </button>
+          ) : (
+            <span className="flex items-center gap-1 font-mono text-[10px] text-slate-500">
+              <Lock className="h-3 w-3" /> Routing locked (Admin)
+            </span>
+          )}
         </div>
 
         {addingRoute && (
@@ -309,14 +325,16 @@ export function AudioDeviceMonitorWidget({
                   <span className="text-slate-400">
                     {chMeter ? `${chMeter.rmsDbfs.toFixed(1)} dBFS` : '-∞'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleRemoveRoute(route.id)}
-                    className="rounded p-0.5 text-slate-500 hover:bg-red-500/15 hover:text-red-300"
-                    title="Delete audio route"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveRoute(route.id)}
+                      className="rounded p-0.5 text-slate-500 hover:bg-red-500/15 hover:text-red-300"
+                      title="Delete audio route (Admin)"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#151c27]">

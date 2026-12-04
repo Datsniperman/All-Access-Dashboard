@@ -34,6 +34,40 @@ export interface ProductionAlert {
   ts: number;
 }
 
+export type ChecklistDepartment = 'audio' | 'video' | 'lighting' | 'broadcast' | 'stage';
+
+export interface ChecklistItem {
+  id: string;
+  roomId: string;
+  department: ChecklistDepartment;
+  label: string;
+  completed: boolean;
+  completedBy: string | null;
+  completedAt: number | null;
+  sortOrder: number;
+}
+
+export interface ProductionNote {
+  id: string;
+  roomId: string;
+  cueTitle: string | null;
+  category: 'audio' | 'video' | 'rf' | 'network' | 'general';
+  severity: 'info' | 'issue' | 'resolved';
+  text: string;
+  author: string;
+  createdAt: number;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorUsername: string;
+  actorRole: OperatorRole | 'guest';
+  action: string;
+  target: string;
+  details: string;
+  ts: number;
+}
+
 export type ServiceItemType = 'song' | 'message' | 'element' | 'countdown' | 'video';
 
 export interface Room {
@@ -86,6 +120,7 @@ export type TimerAction =
   | { action: 'prev_item' }
   | { action: 'jump_to_item'; itemId: string }
   | { action: 'adjust_ms'; deltaMs: number }
+  | { action: 'set_duration'; durationMs: number }
   | { action: 'update_thresholds'; warnThresholdSec: number; criticalThresholdSec: number };
 
 export type WidgetType =
@@ -103,6 +138,8 @@ export type WidgetType =
   | 'video-monitor'
   | 'broadcast-metrics'
   | 'comms-transcript'
+  | 'service-checklist'
+  | 'production-notes'
   | 'plugin-widget'
   | 'system-status';
 
@@ -555,6 +592,9 @@ export interface SystemSnapshot {
   serviceItemsByRoom: Record<string, ServiceItem[]>;
   timersByRoom: Record<string, RoomTimerState>;
   stageMessagesByRoom: Record<string, StageMessage | null>;
+  checklistsByRoom: Record<string, ChecklistItem[]>;
+  productionNotes: ProductionNote[];
+  auditLog: AuditLogEntry[];
   presets: DashboardPreset[];
   activePresetId: string;
   audioDevices: AudioDeviceInfo[];
@@ -586,7 +626,11 @@ export interface SystemSnapshot {
 export type WsClientMessage =
   | {
       type: 'client.hello';
-      payload: { clientName: string; role: string };
+      payload: { clientName: string; role: string; token?: string | null };
+    }
+  | {
+      type: 'client.auth';
+      payload: { token: string | null };
     }
   | {
       type: 'timer.command';
@@ -647,6 +691,9 @@ export type WsServerMessage =
   | { type: 'show.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'proPresenter' | 'pcoLive' | 'obs' | 'vmix' | 'qsys' | 'companion' | 'automationRules'>> }
   | { type: 'telemetry.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'rfChannels' | 'smaart' | 'stageGear' | 'ndiSources' | 'videoFeeds' | 'broadcastMetrics' | 'commsTranscript' | 'plugins' | 'alerts'>> }
   | { type: 'stage.message'; ts: number; roomId: string; payload: StageMessage | null }
+  | { type: 'checklist.updated'; ts: number; roomId: string; payload: ChecklistItem[] }
+  | { type: 'notes.updated'; ts: number; payload: ProductionNote[] }
+  | { type: 'audit.updated'; ts: number; payload: AuditLogEntry[] }
   | { type: 'settings.updated'; ts: number; payload: { setupCompleted: boolean; orgSettings?: OrganizationSettings; operators?: OperatorAccount[]; integrationConfigs: IntegrationConfigRecord[]; rooms?: Room[] } }
   | { type: 'system.health'; ts: number; payload: SystemHealth }
   | { type: 'server.error'; ts: number; payload: { message: string } };

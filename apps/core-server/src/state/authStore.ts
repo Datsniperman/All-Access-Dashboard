@@ -274,6 +274,22 @@ export class AuthStore {
     this.db.prepare('DELETE FROM operator_sessions WHERE token = ?').run(token);
   }
 
+  changeOwnPin(operatorId: string, currentPin: string, newPin: string): void {
+    const row = this.db
+      .prepare('SELECT pin_hash FROM operators WHERE id = ?')
+      .get(operatorId) as { pin_hash: string } | undefined;
+    if (!row || !verifyPin(currentPin.trim(), row.pin_hash)) {
+      throw new Error('Current PIN is incorrect');
+    }
+    const cleanNew = newPin.trim();
+    if (cleanNew.length < 4) {
+      throw new Error('New PIN must be at least 4 characters');
+    }
+    this.db
+      .prepare('UPDATE operators SET pin_hash = ? WHERE id = ?')
+      .run(hashPin(cleanNew), operatorId);
+  }
+
   getRecommendedPresetForScale(scale: OrganizationScale): string {
     if (scale === 'mega') return 'preset-multi-room-td';
     if (scale === 'small') return 'preset-portable-essential';

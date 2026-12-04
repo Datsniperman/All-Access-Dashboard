@@ -422,6 +422,22 @@ function seedDefaultsIfEmpty(db: Database.Database): void {
           layout: { i: 'w-sm-spl', x: 8, y: 5, w: 4, h: 6, minW: 3, minH: 4 },
           settings: { targetDba: 92, warnDba: 96, critDba: 100 },
         },
+        {
+          id: 'w-sm-checklist',
+          widgetType: 'service-checklist',
+          title: 'Pre-Service Readiness',
+          roomId: 'main-auditorium',
+          layout: { i: 'w-sm-checklist', x: 0, y: 11, w: 6, h: 5, minW: 4, minH: 4 },
+          settings: {},
+        },
+        {
+          id: 'w-sm-notes',
+          widgetType: 'production-notes',
+          title: 'Shift Handover & Production Notes',
+          roomId: 'main-auditorium',
+          layout: { i: 'w-sm-notes', x: 6, y: 11, w: 6, h: 5, minW: 4, minH: 4 },
+          settings: {},
+        },
       ],
     },
     {

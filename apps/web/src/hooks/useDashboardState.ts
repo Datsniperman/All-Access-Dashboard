@@ -3,6 +3,7 @@ import type {
   AudioRouteConfig,
   DashboardPreset,
   OperatorAccount,
+  ProductionNote,
   RtaSmoothing,
   SystemSnapshot,
   TimerAction,
@@ -10,9 +11,15 @@ import type {
   WsClientMessage,
   WsServerMessage,
 } from '@all-access/protocol';
+import {
+  apiFetch,
+  apiJson,
+  clearAuthToken,
+  getAuthToken,
+  setAuthToken,
+} from '../lib/api';
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting';
-const TOKEN_STORAGE_KEY = 'all_access_op_token';
 
 export function useDashboardState() {
   const [snapshot, setSnapshot] = useState<SystemSnapshot | null>(null);
@@ -30,11 +37,8 @@ export function useDashboardState() {
   const reconnectTimerRef = useRef<number | null>(null);
 
   const refreshMe = useCallback(async () => {
-    const token = window.localStorage.getItem(TOKEN_STORAGE_KEY);
     try {
-      const res = await fetch('/api/auth/me', {
-        headers: token ? { 'x-operator-token': token } : {},
-      });
+      const res = await apiFetch('/api/auth/me');
       if (res.ok) {
         const data = (await res.json()) as { operator: OperatorAccount | null };
         setCurrentOperator(data.operator);
@@ -56,7 +60,10 @@ export function useDashboardState() {
     const connect = () => {
       if (unmounted) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${proto}//${window.location.host}/ws`;
+      const token = getAuthToken();
+      const wsUrl = token
+        ? `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`
+        : `${proto}//${window.location.host}/ws`;
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
@@ -69,6 +76,7 @@ export function useDashboardState() {
           payload: {
             clientName: `Display (${navigator.platform || 'Web'})`,
             role: 'operator',
+            token: getAuthToken(),
           },
         };
         ws.send(JSON.stringify(hello));
@@ -123,6 +131,28 @@ export function useDashboardState() {
                     }
                   : prev,
               );
+              break;
+            }
+            case 'checklist.updated': {
+              setSnapshot((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      checklistsByRoom: {
+                        ...prev.checklistsByRoom,
+                        [msg.roomId]: msg.payload,
+                      },
+                    }
+                  : prev,
+              );
+              break;
+            }
+            case 'notes.updated': {
+              setSnapshot((prev) => (prev ? { ...prev, productionNotes: msg.payload } : prev));
+              break;
+            }
+            case 'audit.updated': {
+              setSnapshot((prev) => (prev ? { ...prev, auditLog: msg.payload } : prev));
               break;
             }
             case 'preset.updated': {
@@ -262,6 +292,10 @@ export function useDashboardState() {
 
   const saveLayout = useCallback(
     (presetId: string, widgets: WidgetInstance[]) => {
+      if (currentOperator?.role !== 'admin') {
+        setLastError('Admin sign-in required to modify dashboard layout.');
+        return;
+      }
       setSnapshot((prev) =>
         prev
           ? {
@@ -272,13 +306,18 @@ export function useDashboardState() {
       );
       sendWs({ type: 'preset.save_layout', payload: { presetId, widgets } });
     },
-    [sendWs],
+    [sendWs, currentOperator],
   );
 
   const togglePresetLock = useCallback(
-    (presetId: string, isLocked: boolean) =>
-      sendWs({ type: 'preset.toggle_lock', payload: { presetId, isLocked } }),
-    [sendWs],
+    (presetId: string, isLocked: boolean) => {
+      if (currentOperator?.role !== 'admin') {
+        setLastError('Admin sign-in required to lock or unlock preset layouts.');
+        return;
+      }
+      sendWs({ type: 'preset.toggle_lock', payload: { presetId, isLocked } });
+    },
+    [sendWs, currentOperator],
   );
 
   const refreshAudioDevices = useCallback(
@@ -287,10 +326,23 @@ export function useDashboardState() {
   );
 
   const setAudioRoute = useCallback(
-    (route: AudioRouteConfig) =>
-      sendWs({ type: 'audio.command', payload: { action: 'set_route', route } }),
-    [sendWs],
+    (route: AudioRouteConfig) => {
+      if (currentOperator?.role !== 'admin') {
+        setLastError('Admin sign-in required to modify audio routing & calibration.');
+        return;
+      }
+      sendWs({ type: 'audio.command', payload: { action: 'set_route', route } });
+    },
+    [sendWs, currentOperator],
   );
+
+  const deleteAudioRoute = useCallback(async (routeId: string) => {
+    try {
+      await apiJson(`/api/audio/routes/${encodeURIComponent(routeId)}`, { method: 'DELETE' });
+    } catch (err) {
+      setLastError(err instanceof Error ? err.message : 'Failed to delete route');
+    }
+  }, []);
 
   const toggleAudioSimulation = useCallback(
     (enabled: boolean) =>
@@ -338,44 +390,109 @@ export function useDashboardState() {
       roomScope?: 'single' | 'all';
       widgets: WidgetInstance[];
     }): Promise<DashboardPreset | null> => {
-      const res = await fetch('/api/presets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
-      if (!res.ok) return null;
-      return (await res.json()) as DashboardPreset;
+      try {
+        return await apiJson<DashboardPreset>('/api/presets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        });
+      } catch (err) {
+        setLastError(err instanceof Error ? err.message : 'Failed to create preset');
+        return null;
+      }
     },
     [],
   );
 
-  const loginOperator = useCallback(async (username: string, pin: string) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, pin }),
-    });
-    if (!res.ok) {
-      const err = (await res.json()) as { error?: string };
-      throw new Error(err.error || 'Sign-in failed');
-    }
-    const data = (await res.json()) as { token: string; operator: OperatorAccount };
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
-    setCurrentOperator(data.operator);
-    return data.operator;
-  }, []);
+  const loginOperator = useCallback(
+    async (username: string, pin: string) => {
+      const data = await apiJson<{ token: string; operator: OperatorAccount }>('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, pin }),
+      });
+      setAuthToken(data.token);
+      setCurrentOperator(data.operator);
+      sendWs({ type: 'client.auth', payload: { token: data.token } });
+      return data.operator;
+    },
+    [sendWs],
+  );
 
   const logoutOperator = useCallback(async () => {
-    const token = window.localStorage.getItem(TOKEN_STORAGE_KEY);
-    if (token) {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { 'x-operator-token': token },
-      }).catch(() => {});
-      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    clearAuthToken();
     setCurrentOperator(null);
+    sendWs({ type: 'client.auth', payload: { token: null } });
+  }, [sendWs]);
+
+  const changeOwnPin = useCallback(async (currentPin: string, newPin: string) => {
+    await apiJson('/api/auth/change-pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPin, newPin }),
+    });
   }, []);
+
+  const toggleChecklistItem = useCallback(
+    async (roomId: string, itemId: string, completed: boolean) => {
+      try {
+        await apiJson(`/api/rooms/${encodeURIComponent(roomId)}/checklist/toggle`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId, completed }),
+        });
+      } catch (err) {
+        setLastError(err instanceof Error ? err.message : 'Failed to toggle checklist item');
+      }
+    },
+    [],
+  );
+
+  const resetChecklist = useCallback(async (roomId: string) => {
+    try {
+      await apiJson(`/api/rooms/${encodeURIComponent(roomId)}/checklist/reset`, { method: 'POST' });
+    } catch (err) {
+      setLastError(err instanceof Error ? err.message : 'Failed to reset checklist');
+    }
+  }, []);
+
+  const addProductionNote = useCallback(
+    async (input: {
+      roomId: string;
+      cueTitle?: string | null;
+      category: ProductionNote['category'];
+      severity: ProductionNote['severity'];
+      text: string;
+    }) => {
+      await apiJson('/api/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+    },
+    [],
+  );
+
+  const updateNoteSeverity = useCallback(
+    async (id: string, severity: ProductionNote['severity']) => {
+      await apiJson(`/api/notes/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ severity }),
+      });
+    },
+    [],
+  );
+
+  const isAdmin = currentOperator?.role === 'admin';
+  const requireLanAuth = Boolean(snapshot?.orgSettings.requireLanAuth);
+  const canOperateShow = currentOperator
+    ? currentOperator.role === 'admin' || currentOperator.role === 'operator'
+    : !requireLanAuth;
+  const canOperateAudio = currentOperator
+    ? currentOperator.role === 'admin' || currentOperator.role === 'audio'
+    : !requireLanAuth;
 
   return {
     snapshot,
@@ -385,8 +502,12 @@ export function useDashboardState() {
     setSelectedRoomId,
     currentOperator,
     authChecked,
+    isAdmin,
+    canOperateShow,
+    canOperateAudio,
     loginOperator,
     logoutOperator,
+    changeOwnPin,
     lastError,
     clearError: () => setLastError(null),
     sendTimerCommand,
@@ -398,11 +519,16 @@ export function useDashboardState() {
     createPreset,
     refreshAudioDevices,
     setAudioRoute,
+    deleteAudioRoute,
     toggleAudioSimulation,
     startAudioCapture,
     stopAudioCapture,
     resetAudioLeq,
     setRtaSmoothing,
     sendShowCommand,
+    toggleChecklistItem,
+    resetChecklist,
+    addProductionNote,
+    updateNoteSeverity,
   };
 }

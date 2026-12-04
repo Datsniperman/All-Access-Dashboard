@@ -4,7 +4,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from 'fastify';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -12,12 +16,15 @@ import {
   computeTimerMetrics,
   type AudioRouteConfig,
   type AutomationRule,
+  type ChecklistDepartment,
   type DashboardPreset,
   type IntegrationConfigRecord,
   type NdiDiscoveredSource,
+  type OperatorAccount,
   type OperatorRole,
   type OrganizationSettings,
   type ProductionAlert,
+  type ProductionNote,
   type ServiceItem,
   type StageGearAssignment,
   type StageMessage,
@@ -32,6 +39,7 @@ import { TimerEngine } from './state/timerEngine.js';
 import { PresetStore } from './state/presetStore.js';
 import { SettingsStore } from './state/settingsStore.js';
 import { AuthStore } from './state/authStore.js';
+import { OpsStore } from './state/opsStore.js';
 import { AudioBridge } from './audio/audioBridge.js';
 import { PcoService, type PcoSyncConfig } from './integrations/pcoService.js';
 import { NdiDiscovery } from './integrations/ndiDiscovery.js';
@@ -86,7 +94,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   const presetStore = new PresetStore(coreDb.db);
   const settingsStore = new SettingsStore(coreDb.db);
   const authStore = new AuthStore(coreDb.db);
+  const opsStore = new OpsStore(coreDb.db);
   const stageMessagesByRoom = new Map<string, StageMessage | null>();
+  const wsActorMap = new WeakMap<WebSocket, OperatorAccount | null>();
   const pcoService = new PcoService(coreDb.db);
   const proPresenter = new ProPresenterClient();
   const showControl = new ShowControlHub(() => {
@@ -129,6 +139,67 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
         client.send(encoded);
       }
     }
+  };
+
+  const recordAudit = (
+    actor: OperatorAccount | null,
+    action: string,
+    target: string,
+    details: string,
+  ): void => {
+    const auditLog = opsStore.recordAudit({
+      actorUsername: actor?.username ?? 'booth',
+      actorRole: actor?.role ?? 'guest',
+      action,
+      target,
+      details,
+    });
+    broadcast({ type: 'audit.updated', ts: Date.now(), payload: auditLog });
+  };
+
+  const extractToken = (request: FastifyRequest): string | undefined => {
+    const raw = request.headers['x-operator-token'];
+    return Array.isArray(raw) ? raw[0] : raw;
+  };
+
+  const resolveActor = (request: FastifyRequest): OperatorAccount | null =>
+    authStore.getOperatorByToken(extractToken(request));
+
+  const requireAdmin = (request: FastifyRequest, reply: FastifyReply): OperatorAccount | null => {
+    const actor = resolveActor(request);
+    if (!actor) {
+      void reply.code(401).send({ error: 'Admin sign-in required for backend or layout changes' });
+      return null;
+    }
+    if (actor.role !== 'admin') {
+      void reply
+        .code(403)
+        .send({ error: 'Only Admin accounts can modify backend settings or configurations' });
+      return null;
+    }
+    return actor;
+  };
+
+  const requireOperationalRole = (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    allowedRoles: OperatorRole[],
+  ): { ok: boolean; actor: OperatorAccount | null } => {
+    const actor = resolveActor(request);
+    if (actor) {
+      if (actor.role === 'admin' || allowedRoles.includes(actor.role)) {
+        return { ok: true, actor };
+      }
+      void reply.code(403).send({
+        error: `Role "${actor.role}" cannot perform this action`,
+      });
+      return { ok: false, actor };
+    }
+    if (authStore.getOrgSettings().requireLanAuth) {
+      void reply.code(401).send({ error: 'Operator PIN sign-in required' });
+      return { ok: false, actor: null };
+    }
+    return { ok: true, actor: null };
   };
 
   const buildHealth = (): SystemHealth => ({
@@ -233,6 +304,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       serviceItemsByRoom: timerEngine.getAllServiceItemsByRoom(),
       timersByRoom: timerEngine.getAllTimersByRoom(),
       stageMessagesByRoom: stageMsgs,
+      checklistsByRoom: opsStore.getAllChecklistsByRoom(timerEngine.getRooms()),
+      productionNotes: opsStore.listNotes(),
+      auditLog: opsStore.listAudit(),
       presets: presetStore.listPresets(),
       activePresetId: presetStore.getActivePresetId(),
       audioDevices: audioBridge.getDevices(),
@@ -272,7 +346,15 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     socket.destroy();
   });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    try {
+      const reqUrl = new URL(req.url ?? '/ws', 'http://localhost');
+      const token = reqUrl.searchParams.get('token') ?? undefined;
+      wsActorMap.set(ws, authStore.getOperatorByToken(token));
+    } catch {
+      wsActorMap.set(ws, null);
+    }
+
     const snapshotMsg: WsServerMessage = {
       type: 'system.snapshot',
       ts: Date.now(),
@@ -402,12 +484,54 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     });
   }
 
+  const sendWsError = (ws: WebSocket, message: string) => {
+    const errMsg: WsServerMessage = {
+      type: 'server.error',
+      ts: Date.now(),
+      payload: { message },
+    };
+    ws.send(JSON.stringify(errMsg));
+  };
+
+  const canWsOperate = (ws: WebSocket, allowedRoles: OperatorRole[]): boolean => {
+    const actor = wsActorMap.get(ws) ?? null;
+    if (actor) {
+      if (actor.role === 'admin' || allowedRoles.includes(actor.role)) return true;
+      sendWsError(ws, `Role "${actor.role}" is read-only for this control`);
+      return false;
+    }
+    if (authStore.getOrgSettings().requireLanAuth) {
+      sendWsError(ws, 'Operator PIN sign-in required');
+      return false;
+    }
+    return true;
+  };
+
+  const isWsAdmin = (ws: WebSocket): boolean => {
+    const actor = wsActorMap.get(ws) ?? null;
+    if (!actor || actor.role !== 'admin') {
+      sendWsError(ws, 'Admin authentication required to edit layouts or backend audio routing');
+      return false;
+    }
+    return true;
+  };
+
   async function handleWsClientMessage(msg: WsClientMessage, ws: WebSocket): Promise<void> {
     switch (msg.type) {
-      case 'client.hello':
+      case 'client.hello': {
+        if (msg.payload.token !== undefined) {
+          wsActorMap.set(ws, authStore.getOperatorByToken(msg.payload.token ?? undefined));
+        }
         break;
+      }
+
+      case 'client.auth': {
+        wsActorMap.set(ws, authStore.getOperatorByToken(msg.payload.token ?? undefined));
+        break;
+      }
 
       case 'timer.command':
+        if (!canWsOperate(ws, ['operator'])) break;
         await applyTimerAndEvaluateRules(msg.roomId, msg.payload);
         break;
 
@@ -422,6 +546,7 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       }
 
       case 'preset.save_layout': {
+        if (!isWsAdmin(ws)) break;
         const presets = presetStore.saveLayout(msg.payload.presetId, msg.payload.widgets);
         broadcast({
           type: 'preset.updated',
@@ -432,7 +557,14 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       }
 
       case 'preset.toggle_lock': {
+        if (!isWsAdmin(ws)) break;
         const presets = presetStore.toggleLock(msg.payload.presetId, msg.payload.isLocked);
+        recordAudit(
+          wsActorMap.get(ws) ?? null,
+          'preset.lock',
+          msg.payload.presetId,
+          msg.payload.isLocked ? 'Locked preset layout' : 'Unlocked preset layout',
+        );
         broadcast({
           type: 'preset.updated',
           ts: Date.now(),
@@ -442,30 +574,41 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       }
 
       case 'audio.command': {
-        if (msg.payload.action === 'refresh_devices') {
-          audioBridge.refreshDevices();
-        } else if (msg.payload.action === 'set_route') {
+        if (msg.payload.action === 'set_route') {
+          if (!isWsAdmin(ws)) break;
           const routes = audioBridge.upsertRoute(msg.payload.route);
-          broadcast({ type: 'audio.routes', ts: Date.now(), payload: routes });
-        } else if (msg.payload.action === 'toggle_simulation') {
-          audioBridge.toggleSimulation(msg.payload.enabled);
-        } else if (msg.payload.action === 'start_capture') {
-          audioBridge.startCapture(
-            msg.payload.deviceId,
-            msg.payload.sampleRate,
-            msg.payload.bufferSize,
+          recordAudit(
+            wsActorMap.get(ws) ?? null,
+            'audio.route_update',
+            msg.payload.route.id,
+            `Updated route ${msg.payload.route.channelLabel}`,
           );
-        } else if (msg.payload.action === 'stop_capture') {
-          audioBridge.stopCapture();
-        } else if (msg.payload.action === 'reset_leq') {
-          audioBridge.resetLeq();
-        } else if (msg.payload.action === 'set_rta_smoothing') {
-          audioBridge.setRtaSmoothing(msg.payload.smoothing);
+          broadcast({ type: 'audio.routes', ts: Date.now(), payload: routes });
+        } else {
+          if (!canWsOperate(ws, ['audio'])) break;
+          if (msg.payload.action === 'refresh_devices') {
+            audioBridge.refreshDevices();
+          } else if (msg.payload.action === 'toggle_simulation') {
+            audioBridge.toggleSimulation(msg.payload.enabled);
+          } else if (msg.payload.action === 'start_capture') {
+            audioBridge.startCapture(
+              msg.payload.deviceId,
+              msg.payload.sampleRate,
+              msg.payload.bufferSize,
+            );
+          } else if (msg.payload.action === 'stop_capture') {
+            audioBridge.stopCapture();
+          } else if (msg.payload.action === 'reset_leq') {
+            audioBridge.resetLeq();
+          } else if (msg.payload.action === 'set_rta_smoothing') {
+            audioBridge.setRtaSmoothing(msg.payload.smoothing);
+          }
         }
         break;
       }
 
       case 'stage.command': {
+        if (!canWsOperate(ws, ['operator'])) break;
         const nextMsg: StageMessage | null =
           msg.payload.action === 'clear'
             ? null
@@ -489,6 +632,8 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
       case 'show.command': {
         const p = msg.payload;
+        const allowed: OperatorRole[] = p.target === 'qsys' ? ['audio'] : ['operator'];
+        if (!canWsOperate(ws, allowed)) break;
         if (p.target === 'propresenter') {
           if (p.action === 'toggle_autotrack') {
             proPresenter.toggleAutoTrack(Boolean(p.enabled));
@@ -561,6 +706,8 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   app.post<{ Params: { roomId: string }; Body: TimerAction }>(
     '/api/rooms/:roomId/timer',
     async (request, reply) => {
+      const auth = requireOperationalRole(request, reply, ['operator']);
+      if (!auth.ok) return;
       try {
         await applyTimerAndEvaluateRules(request.params.roomId, request.body);
         return timerEngine.getTimerState(request.params.roomId);
@@ -585,18 +732,24 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       roomScope?: 'single' | 'all';
       widgets: DashboardPreset['widgets'];
     };
-  }>('/api/presets', async (request) => {
+  }>('/api/presets', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const created = presetStore.createOrImportPreset(request.body);
     const activePresetId = presetStore.activatePreset(created.id);
     const presets = presetStore.listPresets();
+    recordAudit(admin, 'preset.create', created.id, `Created preset "${created.name}"`);
     broadcast({ type: 'preset.updated', ts: Date.now(), payload: { presets, activePresetId } });
     return created;
   });
 
   app.delete<{ Params: { id: string } }>('/api/presets/:id', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     try {
       const presets = presetStore.deletePreset(request.params.id);
       const activePresetId = presetStore.getActivePresetId();
+      recordAudit(admin, 'preset.delete', request.params.id, `Deleted preset ${request.params.id}`);
       broadcast({ type: 'preset.updated', ts: Date.now(), payload: { presets, activePresetId } });
       return { presets, activePresetId };
     } catch (err) {
@@ -613,27 +766,39 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     status: audioBridge.getStatus(),
   }));
 
-  app.post('/api/audio/refresh', async () => {
+  app.post('/api/audio/refresh', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['audio']);
+    if (!auth.ok) return;
     audioBridge.refreshDevices();
     return { ok: true };
   });
 
-  app.put<{ Body: AudioRouteConfig }>('/api/audio/routes', async (request) => {
+  app.put<{ Body: AudioRouteConfig }>('/api/audio/routes', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const routes = audioBridge.upsertRoute(request.body);
+    recordAudit(
+      admin,
+      'audio.route_upsert',
+      request.body.id,
+      `Updated audio route "${request.body.channelLabel}"`,
+    );
     broadcast({ type: 'audio.routes', ts: Date.now(), payload: routes });
     return routes;
   });
 
-  app.delete<{ Params: { id: string } }>('/api/audio/routes/:id', async (request) => {
+  app.delete<{ Params: { id: string } }>('/api/audio/routes/:id', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const routes = audioBridge.deleteRoute(request.params.id);
+    recordAudit(admin, 'audio.route_delete', request.params.id, `Removed route ${request.params.id}`);
     broadcast({ type: 'audio.routes', ts: Date.now(), payload: routes });
     return routes;
   });
 
   // Operator Auth, Roles & Organization Scale APIs
   app.get('/api/auth/me', async (request) => {
-    const token = request.headers['x-operator-token'] as string | undefined;
-    const operator = authStore.getOperatorByToken(token);
+    const operator = resolveActor(request);
     return {
       operator,
       orgSettings: authStore.getOrgSettings(),
@@ -648,15 +813,44 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       if (!res) {
         return reply.code(401).send({ error: 'Invalid operator username or PIN' });
       }
+      recordAudit(
+        res.operator,
+        'auth.login',
+        res.operator.username,
+        `Signed in (${res.operator.role})`,
+      );
       return res;
     },
   );
 
   app.post('/api/auth/logout', async (request) => {
-    const token = request.headers['x-operator-token'] as string | undefined;
+    const token = extractToken(request);
+    const actor = resolveActor(request);
     if (token) authStore.logout(token);
+    if (actor) {
+      recordAudit(actor, 'auth.logout', actor.username, 'Signed out');
+    }
     return { ok: true };
   });
+
+  app.post<{ Body: { currentPin: string; newPin: string } }>(
+    '/api/auth/change-pin',
+    async (request, reply) => {
+      const actor = resolveActor(request);
+      if (!actor) {
+        return reply.code(401).send({ error: 'Sign in required to change your PIN' });
+      }
+      try {
+        authStore.changeOwnPin(actor.id, request.body.currentPin ?? '', request.body.newPin ?? '');
+        recordAudit(actor, 'auth.change_pin', actor.username, 'Updated personal operator PIN');
+        return { ok: true };
+      } catch (err) {
+        return reply.code(400).send({
+          error: err instanceof Error ? err.message : 'Failed to update PIN',
+        });
+      }
+    },
+  );
 
   app.get('/api/operators', async () => authStore.listOperators());
 
@@ -670,8 +864,16 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       pin?: string;
     };
   }>('/api/operators', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     try {
       const operators = authStore.createOrUpdateOperator(request.body);
+      recordAudit(
+        admin,
+        'operator.save',
+        request.body.username,
+        `Saved ${request.body.role} account "${request.body.displayName}"`,
+      );
       broadcast({
         type: 'settings.updated',
         ts: Date.now(),
@@ -691,8 +893,11 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   });
 
   app.delete<{ Params: { id: string } }>('/api/operators/:id', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     try {
       const operators = authStore.deleteOperator(request.params.id);
+      recordAudit(admin, 'operator.delete', request.params.id, `Deleted operator ${request.params.id}`);
       broadcast({
         type: 'settings.updated',
         ts: Date.now(),
@@ -713,7 +918,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   app.put<{ Body: Partial<OrganizationSettings> & { applyRecommendedPreset?: boolean } }>(
     '/api/org',
-    async (request) => {
+    async (request, reply) => {
+      const admin = requireAdmin(request, reply);
+      if (!admin) return;
       const { applyRecommendedPreset, ...patch } = request.body;
       const orgSettings = authStore.updateOrgSettings(patch);
       let activePresetId = presetStore.getActivePresetId();
@@ -728,6 +935,12 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
           });
         }
       }
+      recordAudit(
+        admin,
+        'org.update',
+        orgSettings.organizationName,
+        `Scale=${orgSettings.scaleTier}, requireLanAuth=${orgSettings.requireLanAuth}`,
+      );
       broadcast({
         type: 'settings.updated',
         ts: Date.now(),
@@ -746,7 +959,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   app.post<{
     Params: { roomId: string };
     Body: Partial<ServiceItem> & { title: string; plannedDurationSec: number };
-  }>('/api/rooms/:roomId/items', async (request) => {
+  }>('/api/rooms/:roomId/items', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['operator']);
+    if (!auth.ok) return;
     const items = timerEngine.upsertServiceItem(request.params.roomId, request.body);
     broadcast({ type: 'ros.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
     const timer = timerEngine.getTimerState(request.params.roomId);
@@ -756,7 +971,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   app.delete<{ Params: { roomId: string; itemId: string } }>(
     '/api/rooms/:roomId/items/:itemId',
-    async (request) => {
+    async (request, reply) => {
+      const auth = requireOperationalRole(request, reply, ['operator']);
+      if (!auth.ok) return;
       const items = timerEngine.deleteServiceItem(request.params.roomId, request.params.itemId);
       broadcast({ type: 'ros.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
       const timer = timerEngine.getTimerState(request.params.roomId);
@@ -767,7 +984,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   app.post<{ Params: { roomId: string }; Body: { orderedIds: string[] } }>(
     '/api/rooms/:roomId/items/reorder',
-    async (request) => {
+    async (request, reply) => {
+      const auth = requireOperationalRole(request, reply, ['operator']);
+      if (!auth.ok) return;
       const items = timerEngine.reorderServiceItems(request.params.roomId, request.body.orderedIds);
       broadcast({ type: 'ros.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
       return items;
@@ -777,13 +996,15 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   app.post<{
     Params: { roomId: string };
     Body: { text: string; level?: 'info' | 'warn' | 'urgent'; flash?: boolean; sentBy?: string };
-  }>('/api/rooms/:roomId/stage-message', async (request) => {
+  }>('/api/rooms/:roomId/stage-message', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['operator']);
+    if (!auth.ok) return;
     const msg: StageMessage = {
       roomId: request.params.roomId,
       text: request.body.text.trim(),
       level: request.body.level ?? 'info',
       flash: Boolean(request.body.flash),
-      sentBy: request.body.sentBy ?? 'Booth',
+      sentBy: request.body.sentBy ?? auth.actor?.displayName ?? 'Booth',
       updatedAtMs: Date.now(),
     };
     stageMessagesByRoom.set(request.params.roomId, msg);
@@ -793,7 +1014,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   app.delete<{ Params: { roomId: string } }>(
     '/api/rooms/:roomId/stage-message',
-    async (request) => {
+    async (request, reply) => {
+      const auth = requireOperationalRole(request, reply, ['operator']);
+      if (!auth.ok) return;
       stageMessagesByRoom.set(request.params.roomId, null);
       broadcast({ type: 'stage.message', ts: Date.now(), roomId: request.params.roomId, payload: null });
       return { ok: true };
@@ -819,6 +1042,8 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   app.post<{ Body: { roomId: string; serviceTypeId?: string } }>(
     '/api/pco/auto-pull',
     async (request, reply) => {
+      const auth = requireOperationalRole(request, reply, ['operator']);
+      if (!auth.ok) return;
       try {
         const saved = getSavedPcoCfg();
         const stId = request.body.serviceTypeId || saved.serviceTypeId || 'demo-sunday';
@@ -842,6 +1067,13 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   app.post<{ Body: { roomId: string; mode: 'demo' | 'live'; config?: Partial<PcoSyncConfig> } }>(
     '/api/pco/sync',
     async (request, reply) => {
+      if (request.body.config?.appId || request.body.config?.secret) {
+        const admin = requireAdmin(request, reply);
+        if (!admin) return;
+      } else {
+        const auth = requireOperationalRole(request, reply, ['operator']);
+        if (!auth.ok) return;
+      }
       try {
         const { roomId, mode, config } = request.body;
         const saved = getSavedPcoCfg();
@@ -873,21 +1105,30 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   );
 
   // Two-Way PCO Live Control & Sync endpoints
-  app.post<{ Body: { roomId?: string } }>('/api/pco/live/take-control', async (request) => {
-    const roomId = request.body.roomId ?? 'main-auditorium';
-    const pcoLive = await pcoService.takeLiveControl(roomId, getSavedPcoCfg());
-    broadcast({ type: 'show.state', ts: Date.now(), payload: { pcoLive } });
-    return pcoLive;
-  });
+  app.post<{ Body: { roomId?: string } }>(
+    '/api/pco/live/take-control',
+    async (request, reply) => {
+      const auth = requireOperationalRole(request, reply, ['operator']);
+      if (!auth.ok) return;
+      const roomId = request.body.roomId ?? 'main-auditorium';
+      const pcoLive = await pcoService.takeLiveControl(roomId, getSavedPcoCfg());
+      broadcast({ type: 'show.state', ts: Date.now(), payload: { pcoLive } });
+      return pcoLive;
+    },
+  );
 
-  app.post<{ Body: { roomId?: string } }>('/api/pco/live/sync', async (request) => {
+  app.post<{ Body: { roomId?: string } }>('/api/pco/live/sync', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['operator']);
+    if (!auth.ok) return;
     const roomId = request.body.roomId ?? 'main-auditorium';
     const pcoLive = await pcoService.fetchLiveState(roomId, getSavedPcoCfg());
     broadcast({ type: 'show.state', ts: Date.now(), payload: { pcoLive } });
     return pcoLive;
   });
 
-  app.post('/api/show-control/obs/sync', async () => {
+  app.post('/api/show-control/obs/sync', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['operator']);
+    if (!auth.ok) return;
     const obsRec = settingsStore.listIntegrations().find((c) => c.provider === 'obs');
     const cfg = obsRec?.config ?? {};
     const obs = showControl.syncObsNow(
@@ -901,7 +1142,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   // NDI Auto-Discovery & Live MJPEG Video Stream endpoints
   app.get('/api/ndi/sources', async () => ndiDiscovery.getSources());
-  app.post('/api/ndi/scan', async () => {
+  app.post('/api/ndi/scan', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['operator']);
+    if (!auth.ok) return;
     ndiDiscovery.scan();
     const ndiBin = resolveNdiBinary();
     const nativeSources: NdiDiscoveredSource[] = [];
@@ -934,13 +1177,19 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { ndiSources: sources } });
     return { ok: true, sources };
   });
-  app.post<{ Body: NdiDiscoveredSource }>('/api/ndi/pin', async (request) => {
+  app.post<{ Body: NdiDiscoveredSource }>('/api/ndi/pin', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const videoFeeds = telemetryHub.pinNdiFeed(request.body);
+    recordAudit(admin, 'video.pin_ndi', request.body.name, `Pinned NDI source ${request.body.name}`);
     broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { videoFeeds } });
     return videoFeeds;
   });
-  app.delete<{ Params: { id: string } }>('/api/video/feeds/:id', async (request) => {
+  app.delete<{ Params: { id: string } }>('/api/video/feeds/:id', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const videoFeeds = telemetryHub.removeVideoFeed(request.params.id);
+    recordAudit(admin, 'video.remove_feed', request.params.id, `Removed video feed ${request.params.id}`);
     broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { videoFeeds } });
     return videoFeeds;
   });
@@ -1005,20 +1254,28 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   );
 
   app.get('/api/automation/rules', async () => ruleEngine.listRules());
-  app.post<{ Body: AutomationRule }>('/api/automation/rules', async (request) => {
+  app.post<{ Body: AutomationRule }>('/api/automation/rules', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const rules = ruleEngine.upsertRule(request.body);
+    recordAudit(admin, 'rule.upsert', request.body.name, `Saved automation rule "${request.body.name}"`);
     broadcast({ type: 'show.state', ts: Date.now(), payload: { automationRules: rules } });
     return rules;
   });
-  app.delete<{ Params: { id: string } }>('/api/automation/rules/:id', async (request) => {
+  app.delete<{ Params: { id: string } }>('/api/automation/rules/:id', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const rules = ruleEngine.deleteRule(request.params.id);
+    recordAudit(admin, 'rule.delete', request.params.id, `Deleted rule ${request.params.id}`);
     broadcast({ type: 'show.state', ts: Date.now(), payload: { automationRules: rules } });
     return rules;
   });
 
   app.post<{ Body: { roomId?: string; action: TimerAction } }>(
     '/api/companion/trigger',
-    async (request) => {
+    async (request, reply) => {
+      const auth = requireOperationalRole(request, reply, ['operator']);
+      if (!auth.ok) return;
       const roomId = request.body.roomId ?? 'main-auditorium';
       await applyTimerAndEvaluateRules(roomId, request.body.action);
       return { ok: true, roomId };
@@ -1027,21 +1284,28 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   app.post<{ Body: { host: string; port: number; password?: string } }>(
     '/api/show-control/obs/connect',
-    async (request) => {
+    async (request, reply) => {
+      const admin = requireAdmin(request, reply);
+      if (!admin) return;
       showControl.connectObs(request.body.host, request.body.port, request.body.password ?? '');
+      recordAudit(admin, 'obs.connect', request.body.host, `Connected OBS at ${request.body.host}:${request.body.port}`);
       return { ok: true };
     },
   );
 
   app.post<{
     Body: { protocol: 'http' | 'udp' | 'tcp'; host: string; port: number; payload: string };
-  }>('/api/show-control/diy', async (request) => {
+  }>('/api/show-control/diy', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const ok = await showControl.sendDiyControl(request.body);
     return { ok };
   });
 
   // Phase 4: Stage Gear, Comms Transcript, Post-Service Analytics & CSV Export
-  app.post<{ Body: StageGearAssignment }>('/api/stage-gear', async (request) => {
+  app.post<{ Body: StageGearAssignment }>('/api/stage-gear', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['operator', 'audio']);
+    if (!auth.ok) return;
     const stageGear = telemetryHub.upsertStageGear(request.body);
     broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { stageGear } });
     return stageGear;
@@ -1049,7 +1313,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   app.post<{
     Body: { speaker: string; channel: string; text: string; source?: 'prodcom' | 'asio_stt' | 'simulator' };
-  }>('/api/comms/transcript', async (request) => {
+  }>('/api/comms/transcript', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['operator', 'audio']);
+    if (!auth.ok) return;
     const commsTranscript = telemetryHub.appendCommsTranscript({
       speaker: request.body.speaker,
       channel: request.body.channel,
@@ -1092,8 +1358,11 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   }));
 
   app.post<{ Body: { pluginId: string } }>('/api/plugins/install', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     try {
       const plugins = pluginManager.installFromCatalog(request.body.pluginId);
+      recordAudit(admin, 'plugin.install', request.body.pluginId, `Installed plugin ${request.body.pluginId}`);
       broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { plugins } });
       return { installed: plugins, catalog: pluginManager.listCommunityCatalog() };
     } catch (err) {
@@ -1138,10 +1407,13 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     rooms: timerEngine.getRooms(),
   }));
 
-  app.post<{ Body: { completed: boolean } }>('/api/setup/complete', async (request) => {
+  app.post<{ Body: { completed: boolean } }>('/api/setup/complete', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const setupCompleted = settingsStore.setSetupCompleted(Boolean(request.body.completed));
     await applyEnabledIntegrations();
     const integrationConfigs = settingsStore.listIntegrations();
+    recordAudit(admin, 'setup.complete', 'wizard', `Setup completed=${setupCompleted}`);
     broadcast({
       type: 'settings.updated',
       ts: Date.now(),
@@ -1152,9 +1424,12 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   app.post<{ Body: { id?: string; name: string; campus: string; color: string } }>(
     '/api/rooms',
-    async (request) => {
+    async (request, reply) => {
+      const admin = requireAdmin(request, reply);
+      if (!admin) return;
       const room = settingsStore.upsertRoom(request.body);
       const rooms = timerEngine.getRooms();
+      recordAudit(admin, 'room.upsert', room.id, `Saved room "${room.name}" (${room.campus})`);
       broadcast({
         type: 'settings.updated',
         ts: Date.now(),
@@ -1169,9 +1444,12 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   );
 
   app.delete<{ Params: { id: string } }>('/api/rooms/:id', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     try {
       settingsStore.deleteRoom(request.params.id);
       const rooms = timerEngine.getRooms();
+      recordAudit(admin, 'room.delete', request.params.id, `Deleted room ${request.params.id}`);
       broadcast({
         type: 'settings.updated',
         ts: Date.now(),
@@ -1198,9 +1476,17 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       enabled: boolean;
       config: Record<string, unknown>;
     };
-  }>('/api/integrations', async (request) => {
+  }>('/api/integrations', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const integrationConfigs = settingsStore.upsertIntegration(request.body);
     await applyEnabledIntegrations();
+    recordAudit(
+      admin,
+      'integration.update',
+      request.body.provider,
+      `Updated ${request.body.provider} (enabled=${request.body.enabled})`,
+    );
     broadcast({
       type: 'settings.updated',
       ts: Date.now(),
@@ -1214,7 +1500,9 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       provider: IntegrationConfigRecord['provider'];
       config: Record<string, unknown>;
     };
-  }>('/api/integrations/test', async (request) => {
+  }>('/api/integrations/test', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
     const { provider, config } = request.body;
     const host = String(config.host ?? '127.0.0.1');
     const port = Number(config.port ?? 0);
@@ -1331,6 +1619,113 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
         message: err instanceof Error ? err.message : 'Connection test failed',
       };
     }
+  });
+
+  // Service Readiness Checklists, Shift Handover Notes & Security Audit Log
+  app.get<{ Params: { roomId: string } }>('/api/rooms/:roomId/checklist', async (request) =>
+    opsStore.listChecklist(request.params.roomId),
+  );
+
+  app.post<{
+    Params: { roomId: string };
+    Body: { itemId: string; completed: boolean };
+  }>('/api/rooms/:roomId/checklist/toggle', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['operator', 'audio']);
+    if (!auth.ok) return;
+    const items = opsStore.toggleChecklistItem(
+      request.params.roomId,
+      request.body.itemId,
+      Boolean(request.body.completed),
+      auth.actor?.displayName ?? 'Booth Crew',
+    );
+    broadcast({ type: 'checklist.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
+    return items;
+  });
+
+  app.post<{ Params: { roomId: string } }>(
+    '/api/rooms/:roomId/checklist/reset',
+    async (request, reply) => {
+      const auth = requireOperationalRole(request, reply, ['operator']);
+      if (!auth.ok) return;
+      const items = opsStore.resetChecklist(request.params.roomId);
+      broadcast({ type: 'checklist.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
+      return items;
+    },
+  );
+
+  app.post<{
+    Params: { roomId: string };
+    Body: { id?: string; department: ChecklistDepartment; label: string };
+  }>('/api/rooms/:roomId/checklist/items', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
+    const items = opsStore.upsertChecklistItem(request.params.roomId, request.body);
+    recordAudit(admin, 'checklist.upsert', request.params.roomId, `Saved check: "${request.body.label}"`);
+    broadcast({ type: 'checklist.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
+    return items;
+  });
+
+  app.delete<{ Params: { roomId: string; itemId: string } }>(
+    '/api/rooms/:roomId/checklist/items/:itemId',
+    async (request, reply) => {
+      const admin = requireAdmin(request, reply);
+      if (!admin) return;
+      const items = opsStore.deleteChecklistItem(request.params.roomId, request.params.itemId);
+      recordAudit(admin, 'checklist.delete', request.params.itemId, 'Deleted check item');
+      broadcast({ type: 'checklist.updated', ts: Date.now(), roomId: request.params.roomId, payload: items });
+      return items;
+    },
+  );
+
+  app.get('/api/notes', async () => opsStore.listNotes());
+
+  app.post<{
+    Body: {
+      roomId: string;
+      cueTitle?: string | null;
+      category: ProductionNote['category'];
+      severity: ProductionNote['severity'];
+      text: string;
+    };
+  }>('/api/notes', async (request, reply) => {
+    const auth = requireOperationalRole(request, reply, ['operator', 'audio']);
+    if (!auth.ok) return;
+    const notes = opsStore.addNote({
+      ...request.body,
+      author: auth.actor?.displayName ?? 'Production Booth',
+    });
+    broadcast({ type: 'notes.updated', ts: Date.now(), payload: notes });
+    return notes;
+  });
+
+  app.patch<{ Params: { id: string }; Body: { severity: ProductionNote['severity'] } }>(
+    '/api/notes/:id',
+    async (request, reply) => {
+      const auth = requireOperationalRole(request, reply, ['operator', 'audio']);
+      if (!auth.ok) return;
+      const notes = opsStore.updateNoteSeverity(request.params.id, request.body.severity);
+      broadcast({ type: 'notes.updated', ts: Date.now(), payload: notes });
+      return notes;
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>('/api/notes/:id', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
+    const notes = opsStore.deleteNote(request.params.id);
+    recordAudit(admin, 'notes.delete', request.params.id, 'Removed production note');
+    broadcast({ type: 'notes.updated', ts: Date.now(), payload: notes });
+    return notes;
+  });
+
+  app.get('/api/audit', async () => opsStore.listAudit());
+
+  app.delete('/api/audit', async (request, reply) => {
+    const admin = requireAdmin(request, reply);
+    if (!admin) return;
+    const auditLog = opsStore.clearAudit();
+    broadcast({ type: 'audit.updated', ts: Date.now(), payload: auditLog });
+    return auditLog;
   });
 
   // Serve built React web UI for LAN displays if available

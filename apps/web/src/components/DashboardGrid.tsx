@@ -3,6 +3,7 @@ import { Responsive, WidthProvider, type Layout } from 'react-grid-layout';
 import type {
   AudioRouteConfig,
   DashboardPreset,
+  ProductionNote,
   RtaSmoothing,
   SystemSnapshot,
   TimerAction,
@@ -24,6 +25,8 @@ import { StageGearWidget } from './widgets/StageGearWidget';
 import { VideoMonitorWidget } from './widgets/VideoMonitorWidget';
 import { BroadcastMetricsWidget } from './widgets/BroadcastMetricsWidget';
 import { CommsTranscriptWidget } from './widgets/CommsTranscriptWidget';
+import { ServiceChecklistWidget } from './widgets/ServiceChecklistWidget';
+import { ProductionNotesWidget } from './widgets/ProductionNotesWidget';
 import { PluginWidget } from './widgets/PluginWidget';
 import { SystemStatusWidget } from './widgets/SystemStatusWidget';
 
@@ -34,6 +37,9 @@ interface DashboardGridProps {
   snapshot: SystemSnapshot;
   selectedRoomId: string;
   nowMs: number;
+  isAdmin: boolean;
+  canOperateShow: boolean;
+  canOperateAudio: boolean;
   onSelectRoom: (roomId: string) => void;
   onTimerCommand: (roomId: string, action: TimerAction) => void;
   onSaveWidgets: (widgets: WidgetInstance[]) => void;
@@ -43,10 +49,21 @@ interface DashboardGridProps {
   onStopAudioCapture: () => void;
   onResetLeq: () => void;
   onSaveAudioRoute: (route: AudioRouteConfig) => void;
+  onDeleteAudioRoute: (routeId: string) => void;
   onChangeRtaSmoothing: (smoothing: RtaSmoothing) => void;
   onShowCommand: (payload: Extract<WsClientMessage, { type: 'show.command' }>['payload']) => void;
   onOpenStageMessage?: (roomId: string) => void;
   onClearStageMessage?: (roomId: string) => void;
+  onToggleChecklist: (roomId: string, itemId: string, completed: boolean) => Promise<void>;
+  onResetChecklist: (roomId: string) => Promise<void>;
+  onAddNote: (input: {
+    roomId: string;
+    cueTitle?: string | null;
+    category: ProductionNote['category'];
+    severity: ProductionNote['severity'];
+    text: string;
+  }) => Promise<void>;
+  onUpdateNoteSeverity: (id: string, severity: ProductionNote['severity']) => Promise<void>;
 }
 
 export function DashboardGrid({
@@ -54,6 +71,9 @@ export function DashboardGrid({
   snapshot,
   selectedRoomId,
   nowMs,
+  isAdmin,
+  canOperateShow,
+  canOperateAudio,
   onSelectRoom,
   onTimerCommand,
   onSaveWidgets,
@@ -63,11 +83,18 @@ export function DashboardGrid({
   onStopAudioCapture,
   onResetLeq,
   onSaveAudioRoute,
+  onDeleteAudioRoute,
   onChangeRtaSmoothing,
   onShowCommand,
   onOpenStageMessage,
   onClearStageMessage,
+  onToggleChecklist,
+  onResetChecklist,
+  onAddNote,
+  onUpdateNoteSeverity,
 }: DashboardGridProps) {
+  const effectiveLocked = preset.isLocked || !isAdmin;
+
   const layoutItems = useMemo<Layout[]>(
     () =>
       preset.widgets.map((w) => ({
@@ -83,7 +110,7 @@ export function DashboardGrid({
   );
 
   const commitLayout = (nextLayout: Layout[]) => {
-    if (preset.isLocked) return;
+    if (effectiveLocked) return;
     const byId = new Map(nextLayout.map((l) => [l.i, l]));
     const updated = preset.widgets.map((w) => {
       const item = byId.get(w.id);
@@ -103,17 +130,25 @@ export function DashboardGrid({
   };
 
   const handleRemoveWidget = (widgetId: string) => {
-    if (preset.isLocked) return;
+    if (effectiveLocked) return;
     onSaveWidgets(preset.widgets.filter((w) => w.id !== widgetId));
   };
 
   const handleUpdateWidgetSettings = (widgetId: string, nextSettings: Record<string, unknown>) => {
+    if (!isAdmin) return;
     onSaveWidgets(
       preset.widgets.map((w) => (w.id === widgetId ? { ...w, settings: nextSettings } : w)),
     );
   };
 
-  const roomScopedTypes = new Set(['show-timer', 'over-under', 'run-of-show', 'stage-gear']);
+  const roomScopedTypes = new Set([
+    'show-timer',
+    'over-under',
+    'run-of-show',
+    'stage-gear',
+    'service-checklist',
+    'production-notes',
+  ]);
 
   return (
     <ResponsiveGridLayout
@@ -121,12 +156,12 @@ export function DashboardGrid({
       layouts={{ lg: layoutItems, md: layoutItems, sm: layoutItems }}
       breakpoints={{ lg: 1200, md: 768, sm: 480 }}
       cols={{ lg: 12, md: 12, sm: 6 }}
-      rowHeight={44}
-      margin={[10, 10]}
-      containerPadding={[12, 12]}
+      rowHeight={46}
+      margin={[12, 12]}
+      containerPadding={[14, 14]}
       draggableHandle=".widget-drag-handle"
-      isDraggable={!preset.isLocked}
-      isResizable={!preset.isLocked}
+      isDraggable={!effectiveLocked}
+      isResizable={!effectiveLocked}
       onDragStop={(layout) => commitLayout(layout)}
       onResizeStop={(layout) => commitLayout(layout)}
     >
@@ -135,14 +170,15 @@ export function DashboardGrid({
         const room = snapshot.rooms.find((r) => r.id === effectiveRoomId);
         const timer = snapshot.timersByRoom[effectiveRoomId];
         const items = snapshot.serviceItemsByRoom[effectiveRoomId] ?? [];
+        const activeCue = items.find((i) => i.id === timer?.activeItemId)?.title ?? null;
 
         return (
           <div key={widget.id}>
             <WidgetShell
               widget={widget}
               room={roomScopedTypes.has(widget.widgetType) ? room : undefined}
-              isLocked={preset.isLocked}
-              onRemove={handleRemoveWidget}
+              isLocked={effectiveLocked}
+              onRemove={isAdmin ? handleRemoveWidget : undefined}
             >
               {widget.widgetType === 'show-timer' && (
                 <ShowTimerWidget
@@ -151,6 +187,7 @@ export function DashboardGrid({
                   items={items}
                   nowMs={nowMs}
                   stageMessage={snapshot.stageMessagesByRoom[effectiveRoomId] ?? null}
+                  canOperate={canOperateShow}
                   onCommand={onTimerCommand}
                   onOpenStageMessage={
                     onOpenStageMessage ? () => onOpenStageMessage(effectiveRoomId) : undefined
@@ -167,6 +204,7 @@ export function DashboardGrid({
                   timer={timer}
                   items={items}
                   pcoLive={snapshot.pcoLive}
+                  canOperate={canOperateShow}
                   onCommand={onTimerCommand}
                   onSyncPcoDemo={(rid) =>
                     onShowCommand({ target: 'pco', action: 'sync_demo', roomId: rid })
@@ -191,11 +229,14 @@ export function DashboardGrid({
                   midiPorts={snapshot.midiPorts}
                   meters={snapshot.audioMeters}
                   engineStatus={snapshot.health.audioEngineStatus}
+                  isAdmin={isAdmin}
+                  canOperateAudio={canOperateAudio}
                   onRefresh={onRefreshAudio}
                   onToggleSimulation={onToggleAudioSimulation}
                   onStartCapture={onStartAudioCapture}
                   onStopCapture={onStopAudioCapture}
                   onSaveRoute={onSaveAudioRoute}
+                  onDeleteRoute={onDeleteAudioRoute}
                 />
               )}
               {widget.widgetType === 'spl-meter' && (
@@ -281,12 +322,15 @@ export function DashboardGrid({
                   roomId={effectiveRoomId}
                   assignments={snapshot.stageGear}
                   rfChannels={snapshot.rfChannels}
+                  canOperate={canOperateShow || canOperateAudio}
                 />
               )}
               {widget.widgetType === 'video-monitor' && (
                 <VideoMonitorWidget
                   feeds={snapshot.videoFeeds}
                   ndiSources={snapshot.ndiSources}
+                  isAdmin={isAdmin}
+                  canOperate={canOperateShow}
                 />
               )}
               {widget.widgetType === 'broadcast-metrics' && (
@@ -294,6 +338,27 @@ export function DashboardGrid({
               )}
               {widget.widgetType === 'comms-transcript' && (
                 <CommsTranscriptWidget lines={snapshot.commsTranscript} />
+              )}
+              {widget.widgetType === 'service-checklist' && (
+                <ServiceChecklistWidget
+                  room={room}
+                  items={snapshot.checklistsByRoom[effectiveRoomId] ?? []}
+                  canOperate={canOperateShow || canOperateAudio}
+                  isAdmin={isAdmin}
+                  onToggle={onToggleChecklist}
+                  onReset={onResetChecklist}
+                />
+              )}
+              {widget.widgetType === 'production-notes' && (
+                <ProductionNotesWidget
+                  room={room}
+                  activeCueTitle={activeCue}
+                  notes={snapshot.productionNotes}
+                  canOperate={canOperateShow || canOperateAudio}
+                  isAdmin={isAdmin}
+                  onAddNote={onAddNote}
+                  onUpdateSeverity={onUpdateNoteSeverity}
+                />
               )}
               {widget.widgetType === 'plugin-widget' && (
                 <PluginWidget plugins={snapshot.plugins} />
