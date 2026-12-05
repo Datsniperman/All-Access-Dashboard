@@ -4,11 +4,12 @@ import {
   type Room,
   type RoomTimerState,
 } from '@all-access/protocol';
+import { useSyncedClock } from '../../hooks/useSyncedClock';
 
 interface OverUnderDriftWidgetProps {
   room?: Room;
   timer?: RoomTimerState;
-  nowMs: number;
+  nowMs?: number;
 }
 
 export function OverUnderDriftWidget({
@@ -16,6 +17,13 @@ export function OverUnderDriftWidget({
   timer,
   nowMs,
 }: OverUnderDriftWidgetProps) {
+  const localNowMs = useSyncedClock(
+    undefined,
+    timer?.status === 'running' ? 250 : 1000,
+    nowMs === undefined,
+  );
+  const effectiveNow = nowMs ?? localNowMs;
+
   if (!room || !timer) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-slate-500">
@@ -24,7 +32,7 @@ export function OverUnderDriftWidget({
     );
   }
 
-  const metrics = computeTimerMetrics(timer, nowMs);
+  const metrics = computeTimerMetrics(timer, effectiveNow);
   const driftSec = Math.round(metrics.liveDriftMs / 1000);
 
   let statusLabel = 'ON SCHEDULE';
@@ -44,7 +52,7 @@ export function OverUnderDriftWidget({
     ringClass = 'border-sky-500/30 bg-sky-500/10';
   }
 
-  const wallTimeStr = new Date(nowMs).toLocaleTimeString([], {
+  const wallTimeStr = new Date(effectiveNow).toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',

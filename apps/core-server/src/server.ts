@@ -43,6 +43,7 @@ import { OpsStore } from './state/opsStore.js';
 import { AudioBridge } from './audio/audioBridge.js';
 import { PcoService, type PcoSyncConfig } from './integrations/pcoService.js';
 import { NdiDiscovery } from './integrations/ndiDiscovery.js';
+import { DiscoveryBeacon, DISCOVERY_UDP_PORT } from './integrations/discoveryBeacon.js';
 import { ProPresenterClient } from './integrations/proPresenterClient.js';
 import { ShowControlHub } from './integrations/showControlHub.js';
 import { OscEngine } from './automation/oscEngine.js';
@@ -133,6 +134,7 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   const espWss = new WebSocketServer({ noServer: true });
 
   const broadcast = (msg: WsServerMessage): void => {
+    if (wss.clients.size === 0) return;
     const encoded = JSON.stringify(msg);
     for (const client of wss.clients) {
       if (client.readyState === WebSocket.OPEN) {
@@ -1728,11 +1730,47 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     return auditLog;
   });
 
+  let boundHttpPort = options.port;
+  const discoveryBeacon = new DiscoveryBeacon(options.port === 0 ? 0 : DISCOVERY_UDP_PORT, () => {
+    const org = authStore.getOrgSettings();
+    return {
+      serverVersion: '1.0.0',
+      organizationName: org.organizationName,
+      scaleTier: org.scaleTier,
+      httpPort: boundHttpPort,
+      lanUrls: getLanUrls(boundHttpPort),
+      roomCount: timerEngine.getRooms().length,
+    };
+  });
+
+  app.get('/api/discovery', async () => {
+    const org = authStore.getOrgSettings();
+    const rooms = timerEngine.getRooms();
+    return {
+      service: 'all-access-core',
+      version: '1.0.0',
+      hostname: os.hostname(),
+      organizationName: org.organizationName,
+      scaleTier: org.scaleTier,
+      requireLanAuth: org.requireLanAuth,
+      httpPort: boundHttpPort,
+      discoveryUdpPort: discoveryBeacon.getBoundPort(),
+      lanUrls: getLanUrls(boundHttpPort),
+      roomCount: rooms.length,
+      rooms: rooms.map((r) => ({ id: r.id, name: r.name, campus: r.campus, color: r.color })),
+    };
+  });
+
   // Serve built React web UI for LAN displays if available
   if (options.webDistDir && fs.existsSync(options.webDistDir)) {
     await app.register(fastifyStatic, {
       root: options.webDistDir,
       prefix: '/',
+      setHeaders(res, filePath) {
+        if (filePath.includes(`${path.sep}assets${path.sep}`) || filePath.includes('/assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
     });
     app.setNotFoundHandler((_req, reply) => {
       return reply.sendFile('index.html');
@@ -1772,6 +1810,11 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
         void ruleEngine.evaluateTrigger('osc.address', address);
       });
       const address = await app.listen({ port: options.port, host: options.host });
+      const addrInfo = app.server.address();
+      if (addrInfo && typeof addrInfo === 'object') {
+        boundHttpPort = addrInfo.port;
+      }
+      await discoveryBeacon.start();
 
       healthInterval = setInterval(() => {
         if (wss.clients.size > 0) {
@@ -1886,6 +1929,7 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       if (proPresenterInterval) clearInterval(proPresenterInterval);
       if (pcoLiveInterval) clearInterval(pcoLiveInterval);
       audioBridge.stop();
+      discoveryBeacon.stop();
       ndiDiscovery.stop();
       oscEngine.stop();
       showControl.stop();

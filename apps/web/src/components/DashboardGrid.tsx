@@ -1,10 +1,12 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Responsive, WidthProvider, type Layout } from 'react-grid-layout';
 import type {
+  AudioMetersFrame,
   AudioRouteConfig,
   DashboardPreset,
   ProductionNote,
   RtaSmoothing,
+  RtaSpectrumFrame,
   SystemSnapshot,
   TimerAction,
   WidgetInstance,
@@ -32,11 +34,31 @@ import { SystemStatusWidget } from './widgets/SystemStatusWidget';
 
 const ResponsiveGridLayout = WidthProvider(Responsive);
 
+const MemoShowTimer = memo(ShowTimerWidget);
+const MemoOverUnder = memo(OverUnderDriftWidget);
+const MemoRunOfShow = memo(RunOfShowWidget);
+const MemoMultiRoom = memo(MultiRoomOverviewWidget);
+const MemoAudioDevices = memo(AudioDeviceMonitorWidget);
+const MemoSplMeter = memo(SplMeterWidget);
+const MemoRta = memo(RtaAnalyzerWidget);
+const MemoProPresenter = memo(ProPresenterWidget);
+const MemoShowControl = memo(ShowControlWidget);
+const MemoRfWireless = memo(RfWirelessWidget);
+const MemoStageGear = memo(StageGearWidget);
+const MemoVideoMonitor = memo(VideoMonitorWidget);
+const MemoBroadcast = memo(BroadcastMetricsWidget);
+const MemoComms = memo(CommsTranscriptWidget);
+const MemoChecklist = memo(ServiceChecklistWidget);
+const MemoNotes = memo(ProductionNotesWidget);
+const MemoPlugin = memo(PluginWidget);
+const MemoSystemStatus = memo(SystemStatusWidget);
+
 interface DashboardGridProps {
   preset: DashboardPreset;
   snapshot: SystemSnapshot;
+  audioMeters: AudioMetersFrame;
+  rtaSpectrum: RtaSpectrumFrame;
   selectedRoomId: string;
-  nowMs: number;
   isAdmin: boolean;
   canOperateShow: boolean;
   canOperateAudio: boolean;
@@ -52,7 +74,7 @@ interface DashboardGridProps {
   onDeleteAudioRoute: (routeId: string) => void;
   onChangeRtaSmoothing: (smoothing: RtaSmoothing) => void;
   onShowCommand: (payload: Extract<WsClientMessage, { type: 'show.command' }>['payload']) => void;
-  onOpenStageMessage?: (roomId: string) => void;
+  onOpenStageMessage?: () => void;
   onClearStageMessage?: (roomId: string) => void;
   onToggleChecklist: (roomId: string, itemId: string, completed: boolean) => Promise<void>;
   onResetChecklist: (roomId: string) => Promise<void>;
@@ -66,11 +88,12 @@ interface DashboardGridProps {
   onUpdateNoteSeverity: (id: string, severity: ProductionNote['severity']) => Promise<void>;
 }
 
-export function DashboardGrid({
+export const DashboardGrid = memo(function DashboardGrid({
   preset,
   snapshot,
+  audioMeters,
+  rtaSpectrum,
   selectedRoomId,
-  nowMs,
   isAdmin,
   canOperateShow,
   canOperateAudio,
@@ -173,7 +196,7 @@ export function DashboardGrid({
         const activeCue = items.find((i) => i.id === timer?.activeItemId)?.title ?? null;
 
         return (
-          <div key={widget.id}>
+          <div key={widget.id} className="studio-grid-item">
             <WidgetShell
               widget={widget}
               room={roomScopedTypes.has(widget.widgetType) ? room : undefined}
@@ -181,25 +204,20 @@ export function DashboardGrid({
               onRemove={isAdmin ? handleRemoveWidget : undefined}
             >
               {widget.widgetType === 'show-timer' && (
-                <ShowTimerWidget
+                <MemoShowTimer
                   room={room}
                   timer={timer}
                   items={items}
-                  nowMs={nowMs}
                   stageMessage={snapshot.stageMessagesByRoom[effectiveRoomId] ?? null}
                   canOperate={canOperateShow}
                   onCommand={onTimerCommand}
-                  onOpenStageMessage={
-                    onOpenStageMessage ? () => onOpenStageMessage(effectiveRoomId) : undefined
-                  }
+                  onOpenStageMessage={onOpenStageMessage}
                   onClearStageMessage={onClearStageMessage}
                 />
               )}
-              {widget.widgetType === 'over-under' && (
-                <OverUnderDriftWidget room={room} timer={timer} nowMs={nowMs} />
-              )}
+              {widget.widgetType === 'over-under' && <MemoOverUnder room={room} timer={timer} />}
               {widget.widgetType === 'run-of-show' && (
-                <RunOfShowWidget
+                <MemoRunOfShow
                   room={room}
                   timer={timer}
                   items={items}
@@ -212,22 +230,21 @@ export function DashboardGrid({
                 />
               )}
               {widget.widgetType === 'multi-room' && (
-                <MultiRoomOverviewWidget
+                <MemoMultiRoom
                   rooms={snapshot.rooms}
                   timersByRoom={snapshot.timersByRoom}
                   itemsByRoom={snapshot.serviceItemsByRoom}
-                  nowMs={nowMs}
                   selectedRoomId={selectedRoomId}
                   onSelectRoom={onSelectRoom}
                   onCommand={onTimerCommand}
                 />
               )}
               {widget.widgetType === 'audio-devices' && (
-                <AudioDeviceMonitorWidget
+                <MemoAudioDevices
                   devices={snapshot.audioDevices}
                   routes={snapshot.audioRoutes}
                   midiPorts={snapshot.midiPorts}
-                  meters={snapshot.audioMeters}
+                  meters={audioMeters}
                   engineStatus={snapshot.health.audioEngineStatus}
                   isAdmin={isAdmin}
                   canOperateAudio={canOperateAudio}
@@ -240,11 +257,12 @@ export function DashboardGrid({
                 />
               )}
               {widget.widgetType === 'spl-meter' && (
-                <SplMeterWidget
-                  meters={snapshot.audioMeters}
+                <MemoSplMeter
+                  meters={audioMeters}
                   routes={snapshot.audioRoutes}
                   smaart={snapshot.smaart}
                   settings={widget.settings}
+                  isAdmin={isAdmin}
                   onUpdateSettings={(next) => handleUpdateWidgetSettings(widget.id, next)}
                   onSaveAudioRoute={onSaveAudioRoute}
                   onResetLeq={onResetLeq}
@@ -252,14 +270,14 @@ export function DashboardGrid({
                 />
               )}
               {widget.widgetType === 'rta-analyzer' && (
-                <RtaAnalyzerWidget
-                  spectrum={snapshot.rtaSpectrum}
+                <MemoRta
+                  spectrum={rtaSpectrum}
                   onChangeSmoothing={onChangeRtaSmoothing}
                   onToggleSimulation={onToggleAudioSimulation}
                 />
               )}
               {widget.widgetType === 'propresenter' && (
-                <ProPresenterWidget
+                <MemoProPresenter
                   state={snapshot.proPresenter}
                   onNext={() =>
                     onShowCommand({
@@ -289,7 +307,7 @@ export function DashboardGrid({
                 />
               )}
               {widget.widgetType === 'show-control' && (
-                <ShowControlWidget
+                <MemoShowControl
                   obs={snapshot.obs}
                   vmix={snapshot.vmix}
                   qsys={snapshot.qsys}
@@ -315,10 +333,10 @@ export function DashboardGrid({
                 />
               )}
               {widget.widgetType === 'rf-wireless' && (
-                <RfWirelessWidget channels={snapshot.rfChannels} />
+                <MemoRfWireless channels={snapshot.rfChannels} />
               )}
               {widget.widgetType === 'stage-gear' && (
-                <StageGearWidget
+                <MemoStageGear
                   roomId={effectiveRoomId}
                   assignments={snapshot.stageGear}
                   rfChannels={snapshot.rfChannels}
@@ -326,7 +344,7 @@ export function DashboardGrid({
                 />
               )}
               {widget.widgetType === 'video-monitor' && (
-                <VideoMonitorWidget
+                <MemoVideoMonitor
                   feeds={snapshot.videoFeeds}
                   ndiSources={snapshot.ndiSources}
                   isAdmin={isAdmin}
@@ -334,13 +352,13 @@ export function DashboardGrid({
                 />
               )}
               {widget.widgetType === 'broadcast-metrics' && (
-                <BroadcastMetricsWidget metrics={snapshot.broadcastMetrics} />
+                <MemoBroadcast metrics={snapshot.broadcastMetrics} />
               )}
               {widget.widgetType === 'comms-transcript' && (
-                <CommsTranscriptWidget lines={snapshot.commsTranscript} />
+                <MemoComms lines={snapshot.commsTranscript} />
               )}
               {widget.widgetType === 'service-checklist' && (
-                <ServiceChecklistWidget
+                <MemoChecklist
                   room={room}
                   items={snapshot.checklistsByRoom[effectiveRoomId] ?? []}
                   canOperate={canOperateShow || canOperateAudio}
@@ -350,7 +368,7 @@ export function DashboardGrid({
                 />
               )}
               {widget.widgetType === 'production-notes' && (
-                <ProductionNotesWidget
+                <MemoNotes
                   room={room}
                   activeCueTitle={activeCue}
                   notes={snapshot.productionNotes}
@@ -361,10 +379,10 @@ export function DashboardGrid({
                 />
               )}
               {widget.widgetType === 'plugin-widget' && (
-                <PluginWidget plugins={snapshot.plugins} />
+                <MemoPlugin plugins={snapshot.plugins} />
               )}
               {widget.widgetType === 'system-status' && (
-                <SystemStatusWidget health={snapshot.health} />
+                <MemoSystemStatus health={snapshot.health} />
               )}
             </WidgetShell>
           </div>
@@ -372,4 +390,4 @@ export function DashboardGrid({
       })}
     </ResponsiveGridLayout>
   );
-}
+});

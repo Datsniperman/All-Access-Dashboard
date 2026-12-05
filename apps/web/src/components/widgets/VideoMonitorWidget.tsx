@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Lock, Maximize2, Minimize2, Pin, Radar, Trash2, Video } from 'lucide-react';
 import type { NdiDiscoveredSource, VideoFeedState } from '@all-access/protocol';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, apiUrl } from '../../lib/api';
 
 interface VideoMonitorWidgetProps {
   feeds: VideoFeedState[];
@@ -16,11 +16,11 @@ function getNdiStreamUrl(feed: VideoFeedState): string | null {
   const withoutProto = feed.url.slice('ndi://'.length);
   const slashIdx = withoutProto.indexOf('/');
   if (slashIdx < 0) {
-    return `/api/ndi/stream?name=${encodeURIComponent(feed.label)}`;
+    return apiUrl(`/api/ndi/stream?name=${encodeURIComponent(feed.label)}`);
   }
   const hostPort = withoutProto.slice(0, slashIdx);
   const name = decodeURIComponent(withoutProto.slice(slashIdx + 1));
-  return `/api/ndi/stream?name=${encodeURIComponent(name)}&url=${encodeURIComponent(hostPort)}`;
+  return apiUrl(`/api/ndi/stream?name=${encodeURIComponent(name)}&url=${encodeURIComponent(hostPort)}`);
 }
 
 export function VideoMonitorWidget({

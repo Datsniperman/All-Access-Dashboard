@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="aa_bg">#05070C</color>
+    <color name="aa_surface">#0F131D</color>
+    <color name="aa_accent">#38BDF8</color>
+    <color name="aa_launcher_bg">#070A12</color>
+</resources>

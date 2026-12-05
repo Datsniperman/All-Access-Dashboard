@@ -26,6 +26,7 @@ import {
   type StageMessage,
   type TimerAction,
 } from '@all-access/protocol';
+import { useSyncedClock } from '../hooks/useSyncedClock';
 
 interface ShowCallerViewProps {
   room?: Room;
@@ -35,7 +36,7 @@ interface ShowCallerViewProps {
   proPresenter: ProPresenterState;
   stageMessage: StageMessage | null;
   alerts: ProductionAlert[];
-  nowMs: number;
+  nowMs?: number;
   canOperateShow: boolean;
   onTimerCommand: (roomId: string, action: TimerAction) => void;
   onProPresenterCommand: (action: 'next' | 'prev') => void;
@@ -67,6 +68,9 @@ export function ShowCallerView({
   onQuickStageFlash,
   onClearStageMessage,
 }: ShowCallerViewProps) {
+  const localNowMs = useSyncedClock(undefined, 250, timer?.status === 'running' && nowMs === undefined);
+  const effectiveNow = nowMs ?? localNowMs;
+
   if (!room || !timer) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-slate-500">
@@ -75,7 +79,7 @@ export function ShowCallerView({
     );
   }
 
-  const metrics = computeTimerMetrics(timer, nowMs);
+  const metrics = computeTimerMetrics(timer, effectiveNow);
   const activeIdx = items.findIndex((i) => i.id === timer.activeItemId);
   const activeItem = activeIdx >= 0 ? items[activeIdx] : null;
   const nextItem = activeIdx >= 0 && activeIdx + 1 < items.length ? items[activeIdx + 1] : null;

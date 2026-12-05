@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AllAccessDashboard" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/aa_bg</item>
+        <item name="android:statusBarColor">@color/aa_bg</item>
+        <item name="android:navigationBarColor">@color/aa_bg</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="colorPrimary">@color/aa_accent</item>
+        <item name="colorPrimaryDark">@color/aa_bg</item>
+        <item name="colorAccent">@color/aa_accent</item>
+    </style>
+</resources>

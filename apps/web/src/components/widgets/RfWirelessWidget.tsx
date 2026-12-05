@@ -58,10 +58,10 @@ export function RfWirelessWidget({ channels }: RfWirelessWidgetProps) {
 
             <div className="mt-1.5 flex items-center gap-2">
               <span className="font-mono text-[9px] text-slate-500">{ch.model}</span>
-              <div className="h-1 flex-1 overflow-hidden rounded-full bg-[#151c27]">
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-black/50">
                 <div
-                  className="h-full bg-sky-400 transition-all duration-150"
-                  style={{ width: `${audioPct}%` }}
+                  className="meter-bar-gpu h-full w-full bg-sky-400"
+                  style={{ transform: `scaleX(${audioPct / 100})` }}
                 />
               </div>
             </div>

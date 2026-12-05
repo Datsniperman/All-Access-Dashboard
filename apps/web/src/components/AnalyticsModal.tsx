@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AuditLogEntry, PostServiceReport, ProductionNote } from '@all-access/protocol';
-import { apiFetch, apiJson } from '../lib/api';
+import { apiFetch, apiJson, apiUrl } from '../lib/api';
 
 interface AnalyticsModalProps {
   roomId: string;
@@ -99,7 +99,7 @@ export function AnalyticsModal({
 
           <div className="flex items-center gap-2">
             <a
-              href={`/api/analytics/${encodeURIComponent(roomId)}/report.csv`}
+              href={apiUrl(`/api/analytics/${encodeURIComponent(roomId)}/report.csv`)}
               className="flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
             >
               <Download className="h-3.5 w-3.5" /> CSV

@@ -8,13 +8,14 @@ import {
   type ServiceItem,
   type StageMessage,
 } from '@all-access/protocol';
+import { useSyncedClock } from '../hooks/useSyncedClock';
 
 interface StageConfidenceViewProps {
   room?: Room;
   timer?: RoomTimerState;
   items: ServiceItem[];
   stageMessage: StageMessage | null;
-  nowMs: number;
+  nowMs?: number;
   readOnly?: boolean;
   onExitStageView?: () => void;
 }
@@ -28,7 +29,13 @@ export function StageConfidenceView({
   readOnly = false,
   onExitStageView,
 }: StageConfidenceViewProps) {
-  const metrics = timer ? computeTimerMetrics(timer, nowMs) : null;
+  const localNowMs = useSyncedClock(
+    undefined,
+    timer?.status === 'running' ? 250 : 1000,
+    nowMs === undefined,
+  );
+  const effectiveNow = nowMs ?? localNowMs;
+  const metrics = timer ? computeTimerMetrics(timer, effectiveNow) : null;
   const activeItem = items.find((i) => i.id === timer?.activeItemId) ?? null;
   const activeIdx = items.findIndex((i) => i.id === timer?.activeItemId);
   const nextItem = activeIdx >= 0 && activeIdx + 1 < items.length ? items[activeIdx + 1] : null;
@@ -42,7 +49,7 @@ export function StageConfidenceView({
           ? 'text-amber-300 drop-shadow-[0_0_24px_rgba(252,211,77,0.22)]'
           : 'text-emerald-400 drop-shadow-[0_0_28px_rgba(52,211,153,0.2)]';
 
-  const wallTime = new Date(nowMs).toLocaleTimeString([], {
+  const wallTime = new Date(effectiveNow).toLocaleTimeString([], {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',

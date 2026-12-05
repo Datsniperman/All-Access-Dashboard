@@ -14,6 +14,7 @@ interface SplMeterWidgetProps {
   routes: AudioRouteConfig[];
   smaart: SmaartTelemetry;
   settings: Record<string, unknown>;
+  isAdmin?: boolean;
   onUpdateSettings: (next: Record<string, unknown>) => void;
   onSaveAudioRoute: (route: AudioRouteConfig) => void;
   onResetLeq: () => void;
@@ -25,6 +26,7 @@ export function SplMeterWidget({
   routes,
   smaart,
   settings,
+  isAdmin = true,
   onUpdateSettings,
   onSaveAudioRoute,
   onResetLeq,
@@ -184,6 +186,7 @@ export function SplMeterWidget({
                 <input
                   type="number"
                   step="0.5"
+                  disabled={!isAdmin}
                   defaultValue={selectedRoute.calibrationOffsetDb}
                   onBlur={(e) =>
                     onSaveAudioRoute({
@@ -191,7 +194,7 @@ export function SplMeterWidget({
                       calibrationOffsetDb: Number(e.target.value) || 0,
                     })
                   }
-                  className="rounded border border-[#232d3d] bg-[#0e131b] px-2 py-1 text-slate-100"
+                  className="studio-input px-2 py-1 disabled:opacity-50"
                 />
               </label>
             )}
@@ -228,8 +231,8 @@ export function SplMeterWidget({
       )}
 
       <div
-        className={`my-auto flex flex-col items-center justify-center rounded-md border px-3 py-3 ${
-          isLive ? alertColor : 'border-[#1e2633] bg-[#080b10] text-slate-500'
+        className={`my-auto flex flex-col items-center justify-center rounded-xl border px-3 py-3 ${
+          isLive ? alertColor : 'studio-inset text-slate-500'
         }`}
       >
         <div className="font-mono text-5xl font-bold tracking-tight tabular-nums">
@@ -238,16 +241,16 @@ export function SplMeterWidget({
         <div className="mt-0.5 font-mono text-[11px] font-semibold uppercase tracking-widest">
           {weighting} {speed}
         </div>
-        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#151c27]">
+        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-black/50">
           <div
-            className={`h-full transition-all duration-100 ${
+            className={`meter-bar-gpu h-full w-full ${
               primaryVal >= critDb
                 ? 'bg-red-500'
                 : primaryVal >= warnDb
                   ? 'bg-amber-400'
                   : 'bg-emerald-500'
             }`}
-            style={{ width: `${isLive ? barPct : 0}%` }}
+            style={{ transform: `scaleX(${isLive ? barPct / 100 : 0})` }}
           />
         </div>
       </div>

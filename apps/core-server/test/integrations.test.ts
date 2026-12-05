@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -8,6 +9,7 @@ import { WebSocket } from 'ws';
 import { encodeOscPacket, decodeOscPacket } from '../src/automation/oscEngine.js';
 import { ProPresenterClient } from '../src/integrations/proPresenterClient.js';
 import { NdiDiscovery, buildMdnsPtrQuery } from '../src/integrations/ndiDiscovery.js';
+import { DiscoveryBeacon, DISCOVERY_PROBE_MAGIC } from '../src/integrations/discoveryBeacon.js';
 import { PcoService } from '../src/integrations/pcoService.js';
 import { AuthStore } from '../src/state/authStore.js';
 import { openDatabase } from '../src/db/database.js';
@@ -726,6 +728,64 @@ test('RBAC restricts backend edits to Admin and verifies checklists, notes, audi
     const audit = (await (await fetch(`${address}/api/audit`)).json()) as Array<{ action: string }>;
     assert.ok(audit.some((a) => a.action === 'checklist.upsert'));
     assert.ok(audit.some((a) => a.action === 'auth.change_pin'));
+  } finally {
+    await server.stop();
+  }
+});
+
+test('DiscoveryBeacon responds to UDP probes and CoreServer exposes /api/discovery', async () => {
+  const beacon = new DiscoveryBeacon(0, () => ({
+    serverVersion: '1.0.0-test',
+    organizationName: 'Discovery Test Church',
+    scaleTier: 'medium',
+    httpPort: 4740,
+    lanUrls: ['http://192.168.1.50:4740'],
+    roomCount: 3,
+  }));
+
+  const udpPort = await beacon.start();
+  assert.ok(udpPort > 0);
+  try {
+    const client = dgram.createSocket('udp4');
+    const payload = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const t = setTimeout(() => {
+        client.close();
+        reject(new Error('Timed out waiting for DiscoveryBeacon UDP response'));
+      }, 3000);
+      client.on('message', (msg) => {
+        clearTimeout(t);
+        client.close();
+        resolve(JSON.parse(msg.toString('utf8')) as Record<string, unknown>);
+      });
+      client.send(Buffer.from(DISCOVERY_PROBE_MAGIC, 'utf8'), udpPort, '127.0.0.1');
+    });
+    assert.equal(payload.service, 'all-access-core');
+    assert.equal(payload.organizationName, 'Discovery Test Church');
+    assert.equal(payload.scaleTier, 'medium');
+    assert.equal(payload.httpPort, 4740);
+    assert.equal(payload.roomCount, 3);
+  } finally {
+    beacon.stop();
+  }
+
+  const server = await createCoreServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbPath: ':memory:',
+    workspaceRoot: path.resolve(process.cwd(), '..', '..'),
+  });
+  try {
+    const address = await server.start();
+    const info = (await (await fetch(`${address}/api/discovery`)).json()) as {
+      service: string;
+      httpPort: number;
+      lanUrls: string[];
+      roomCount: number;
+    };
+    assert.equal(info.service, 'all-access-core');
+    assert.ok(info.httpPort > 0);
+    assert.ok(Array.isArray(info.lanUrls));
+    assert.ok(info.roomCount >= 1);
   } finally {
     await server.stop();
   }

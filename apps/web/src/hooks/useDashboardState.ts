@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  AudioMetersFrame,
   AudioRouteConfig,
   DashboardPreset,
+  MidiMessageEvent,
   OperatorAccount,
   ProductionNote,
   RtaSmoothing,
+  RtaSpectrumFrame,
   SystemSnapshot,
   TimerAction,
   WidgetInstance,
@@ -16,13 +19,38 @@ import {
   apiJson,
   clearAuthToken,
   getAuthToken,
+  getHostUrl,
+  isBundledLocalShell,
   setAuthToken,
+  wsUrl,
 } from '../lib/api';
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting';
 
+const EMPTY_METERS: AudioMetersFrame = {
+  ts: 0,
+  engineState: 'stopped',
+  activeDeviceName: null,
+  sampleRate: 48000,
+  bufferSize: 256,
+  channels: [],
+};
+
+const EMPTY_RTA: RtaSpectrumFrame = {
+  ts: 0,
+  sampleRate: 48000,
+  smoothing: '1/3',
+  sourceLabel: 'Idle',
+  bands: [],
+};
+
 export function useDashboardState() {
   const [snapshot, setSnapshot] = useState<SystemSnapshot | null>(null);
+  // High-frequency telemetry slices isolated so 20fps audio/RTA updates never re-render the full dashboard
+  const [audioMeters, setAudioMeters] = useState<AudioMetersFrame>(EMPTY_METERS);
+  const [rtaSpectrum, setRtaSpectrum] = useState<RtaSpectrumFrame>(EMPTY_RTA);
+  const [recentMidiEvents, setRecentMidiEvents] = useState<MidiMessageEvent[]>([]);
+
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
   const [clockOffsetMs, setClockOffsetMs] = useState<number>(0);
   const [selectedRoomId, setSelectedRoomId] = useState<string>(() => {
@@ -32,11 +60,20 @@ export function useDashboardState() {
   const [currentOperator, setCurrentOperator] = useState<OperatorAccount | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
+  const [hostEpoch, setHostEpoch] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
+  const currentOperatorRef = useRef<OperatorAccount | null>(null);
+  currentOperatorRef.current = currentOperator;
+
+  const needsHostSelection = isBundledLocalShell() && !getHostUrl();
 
   const refreshMe = useCallback(async () => {
+    if (isBundledLocalShell() && !getHostUrl()) {
+      setAuthChecked(true);
+      return;
+    }
     try {
       const res = await apiFetch('/api/auth/me');
       if (res.ok) {
@@ -52,19 +89,23 @@ export function useDashboardState() {
 
   useEffect(() => {
     void refreshMe();
-  }, [refreshMe]);
+  }, [refreshMe, hostEpoch]);
 
   useEffect(() => {
+    if (isBundledLocalShell() && !getHostUrl()) {
+      setConnectionState('reconnecting');
+      return undefined;
+    }
+
     let unmounted = false;
 
     const connect = () => {
       if (unmounted) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const token = getAuthToken();
-      const wsUrl = token
-        ? `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`
-        : `${proto}//${window.location.host}/ws`;
-      const ws = new WebSocket(wsUrl);
+      const targetUrl = token
+        ? wsUrl(`/ws?token=${encodeURIComponent(token)}`)
+        : wsUrl('/ws');
+      const ws = new WebSocket(targetUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -74,7 +115,7 @@ export function useDashboardState() {
         const hello: WsClientMessage = {
           type: 'client.hello',
           payload: {
-            clientName: `Display (${navigator.platform || 'Web'})`,
+            clientName: window.AllAccessAndroid ? 'Android Mobile' : `Display (${navigator.platform || 'Web'})`,
             role: 'operator',
             token: getAuthToken(),
           },
@@ -89,6 +130,9 @@ export function useDashboardState() {
           switch (msg.type) {
             case 'system.snapshot': {
               setClockOffsetMs(msg.payload.serverTimeMs - Date.now());
+              setAudioMeters(msg.payload.audioMeters);
+              setRtaSpectrum(msg.payload.rtaSpectrum);
+              setRecentMidiEvents(msg.payload.recentMidiEvents);
               setSnapshot(msg.payload);
               setSelectedRoomId((prev) =>
                 msg.payload.rooms.some((r) => r.id === prev)
@@ -176,22 +220,15 @@ export function useDashboardState() {
               break;
             }
             case 'audio.meters': {
-              setSnapshot((prev) => (prev ? { ...prev, audioMeters: msg.payload } : prev));
+              setAudioMeters(msg.payload);
               break;
             }
             case 'audio.rta': {
-              setSnapshot((prev) => (prev ? { ...prev, rtaSpectrum: msg.payload } : prev));
+              setRtaSpectrum(msg.payload);
               break;
             }
             case 'midi.event': {
-              setSnapshot((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      recentMidiEvents: [msg.payload, ...prev.recentMidiEvents].slice(0, 25),
-                    }
-                  : prev,
-              );
+              setRecentMidiEvents((prev) => [msg.payload, ...prev].slice(0, 25));
               break;
             }
             case 'show.state': {
@@ -246,12 +283,18 @@ export function useDashboardState() {
       if (reconnectTimerRef.current !== null) clearTimeout(reconnectTimerRef.current);
       wsRef.current?.close();
     };
-  }, []);
+  }, [hostEpoch]);
 
   const sendWs = useCallback((msg: WsClientMessage) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(msg));
     }
+  }, []);
+
+  const reconnectToHost = useCallback(() => {
+    setSnapshot(null);
+    setConnectionState('connecting');
+    setHostEpoch((n) => n + 1);
   }, []);
 
   const sendTimerCommand = useCallback(
@@ -292,7 +335,7 @@ export function useDashboardState() {
 
   const saveLayout = useCallback(
     (presetId: string, widgets: WidgetInstance[]) => {
-      if (currentOperator?.role !== 'admin') {
+      if (currentOperatorRef.current?.role !== 'admin') {
         setLastError('Admin sign-in required to modify dashboard layout.');
         return;
       }
@@ -306,18 +349,18 @@ export function useDashboardState() {
       );
       sendWs({ type: 'preset.save_layout', payload: { presetId, widgets } });
     },
-    [sendWs, currentOperator],
+    [sendWs],
   );
 
   const togglePresetLock = useCallback(
     (presetId: string, isLocked: boolean) => {
-      if (currentOperator?.role !== 'admin') {
+      if (currentOperatorRef.current?.role !== 'admin') {
         setLastError('Admin sign-in required to lock or unlock preset layouts.');
         return;
       }
       sendWs({ type: 'preset.toggle_lock', payload: { presetId, isLocked } });
     },
-    [sendWs, currentOperator],
+    [sendWs],
   );
 
   const refreshAudioDevices = useCallback(
@@ -327,13 +370,13 @@ export function useDashboardState() {
 
   const setAudioRoute = useCallback(
     (route: AudioRouteConfig) => {
-      if (currentOperator?.role !== 'admin') {
+      if (currentOperatorRef.current?.role !== 'admin') {
         setLastError('Admin sign-in required to modify audio routing & calibration.');
         return;
       }
       sendWs({ type: 'audio.command', payload: { action: 'set_route', route } });
     },
-    [sendWs, currentOperator],
+    [sendWs],
   );
 
   const deleteAudioRoute = useCallback(async (routeId: string) => {
@@ -485,6 +528,8 @@ export function useDashboardState() {
     [],
   );
 
+  const clearError = useCallback(() => setLastError(null), []);
+
   const isAdmin = currentOperator?.role === 'admin';
   const requireLanAuth = Boolean(snapshot?.orgSettings.requireLanAuth);
   const canOperateShow = currentOperator
@@ -496,7 +541,12 @@ export function useDashboardState() {
 
   return {
     snapshot,
+    audioMeters,
+    rtaSpectrum,
+    recentMidiEvents,
     connectionState,
+    needsHostSelection,
+    reconnectToHost,
     clockOffsetMs,
     selectedRoomId,
     setSelectedRoomId,
@@ -509,7 +559,7 @@ export function useDashboardState() {
     logoutOperator,
     changeOwnPin,
     lastError,
-    clearError: () => setLastError(null),
+    clearError,
     sendTimerCommand,
     sendStageMessage,
     clearStageMessage,

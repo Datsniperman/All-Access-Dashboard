@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">All Access</string>
+    <string name="scanning_network">Scanning local Wi-Fi for All Access Core…</string>
+    <string name="scan_lan">Scan LAN</string>
+    <string name="connect_manual">Manual URL</string>
+</resources>

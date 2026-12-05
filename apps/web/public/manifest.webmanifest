@@ -3,6 +3,7 @@
   "short_name": "All Access",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#050608",
-  "theme_color": "#050608"
+  "orientation": "any",
+  "background_color": "#05070c",
+  "theme_color": "#05070c"
 }

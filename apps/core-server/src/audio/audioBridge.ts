@@ -70,6 +70,8 @@ export class AudioBridge {
   private simulationPhase = 0;
   private leqSum = 0;
   private leqCount = 0;
+  private lastMetersEmitMs = 0;
+  private lastRtaEmitMs = 0;
 
   constructor(
     private readonly db: Database.Database,
@@ -366,10 +368,18 @@ export class AudioBridge {
         this.midiPorts = msg.ports;
       } else if (msg.event === 'meters' && msg.frame && !this.simulationTimer) {
         this.meters = msg.frame as AudioMetersFrame;
-        this.callbacks.onMeters(this.meters);
+        const now = Date.now();
+        if (now - this.lastMetersEmitMs >= 50) {
+          this.lastMetersEmitMs = now;
+          this.callbacks.onMeters(this.meters);
+        }
       } else if (msg.event === 'rta' && msg.frame && !this.simulationTimer) {
         this.rtaSpectrum = msg.frame as RtaSpectrumFrame;
-        this.callbacks.onRta(this.rtaSpectrum);
+        const now = Date.now();
+        if (now - this.lastRtaEmitMs >= 50) {
+          this.lastRtaEmitMs = now;
+          this.callbacks.onRta(this.rtaSpectrum);
+        }
       } else if (msg.event === 'midi_sent' && msg.port) {
         const bytes = msg.bytes ?? [];
         this.recordMidiEvent({

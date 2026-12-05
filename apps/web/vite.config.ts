@@ -13,4 +13,18 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    target: 'es2020',
+    cssCodeSplit: true,
+    minify: 'esbuild',
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'react-vendor': ['react', 'react-dom'],
+          'grid-vendor': ['react-grid-layout'],
+          'icons-vendor': ['lucide-react'],
+        },
+      },
+    },
+  },
 });

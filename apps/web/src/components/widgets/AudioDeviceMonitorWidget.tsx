@@ -337,12 +337,12 @@ export function AudioDeviceMonitorWidget({
                   )}
                 </div>
               </div>
-              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#151c27]">
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
                 <div
-                  className={`h-full transition-all duration-75 ${
+                  className={`meter-bar-gpu h-full w-full ${
                     dbfs > -6 ? 'bg-red-500' : dbfs > -18 ? 'bg-amber-400' : 'bg-emerald-500'
                   }`}
-                  style={{ width: `${pct}%` }}
+                  style={{ transform: `scaleX(${pct / 100})` }}
                 />
               </div>
             </div>

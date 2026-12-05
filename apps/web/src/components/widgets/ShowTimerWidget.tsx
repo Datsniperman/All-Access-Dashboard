@@ -20,12 +20,13 @@ import {
   type TimerAction,
   type TimerAlertLevel,
 } from '@all-access/protocol';
+import { useSyncedClock } from '../../hooks/useSyncedClock';
 
 interface ShowTimerWidgetProps {
   room?: Room;
   timer?: RoomTimerState;
   items: ServiceItem[];
-  nowMs: number;
+  nowMs?: number;
   stageMessage?: StageMessage | null;
   canOperate?: boolean;
   onCommand: (roomId: string, action: TimerAction) => void;
@@ -75,6 +76,8 @@ export function ShowTimerWidget({
   onClearStageMessage,
 }: ShowTimerWidgetProps) {
   const [showThresholds, setShowThresholds] = useState(false);
+  const localNowMs = useSyncedClock(undefined, 250, timer?.status === 'running' && nowMs === undefined);
+  const effectiveNow = nowMs ?? localNowMs;
 
   if (!room || !timer) {
     return (
@@ -84,7 +87,7 @@ export function ShowTimerWidget({
     );
   }
 
-  const metrics = computeTimerMetrics(timer, nowMs);
+  const metrics = computeTimerMetrics(timer, effectiveNow);
   const activeItem = items.find((i) => i.id === timer.activeItemId) ?? null;
   const activeIndex = items.findIndex((i) => i.id === timer.activeItemId);
   const nextItem = activeIndex >= 0 && activeIndex + 1 < items.length ? items[activeIndex + 1] : null;
@@ -225,8 +228,8 @@ export function ShowTimerWidget({
         </div>
         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
           <div
-            className={`h-full transition-all duration-150 ${style.bar}`}
-            style={{ width: `${Math.round(metrics.progressRatio * 100)}%` }}
+            className={`meter-bar-gpu h-full w-full ${style.bar}`}
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, metrics.progressRatio))})` }}
           />
         </div>
       </div>

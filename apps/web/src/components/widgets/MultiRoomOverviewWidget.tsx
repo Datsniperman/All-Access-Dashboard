@@ -8,12 +8,13 @@ import {
   type ServiceItem,
   type TimerAction,
 } from '@all-access/protocol';
+import { useSyncedClock } from '../../hooks/useSyncedClock';
 
 interface MultiRoomOverviewWidgetProps {
   rooms: Room[];
   timersByRoom: Record<string, RoomTimerState>;
   itemsByRoom: Record<string, ServiceItem[]>;
-  nowMs: number;
+  nowMs?: number;
   selectedRoomId: string;
   onSelectRoom: (roomId: string) => void;
   onCommand: (roomId: string, action: TimerAction) => void;
@@ -28,13 +29,17 @@ export function MultiRoomOverviewWidget({
   onSelectRoom,
   onCommand,
 }: MultiRoomOverviewWidgetProps) {
+  const anyRunning = Object.values(timersByRoom).some((t) => t.status === 'running');
+  const localNowMs = useSyncedClock(undefined, 250, anyRunning && nowMs === undefined);
+  const effectiveNow = nowMs ?? localNowMs;
+
   return (
     <div className="grid h-full grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
       {rooms.map((room) => {
         const timer = timersByRoom[room.id];
         const items = itemsByRoom[room.id] ?? [];
         const activeItem = items.find((i) => i.id === timer?.activeItemId);
-        const metrics = timer ? computeTimerMetrics(timer, nowMs) : null;
+        const metrics = timer ? computeTimerMetrics(timer, effectiveNow) : null;
         const isSelected = room.id === selectedRoomId;
 
         const clockColor =
