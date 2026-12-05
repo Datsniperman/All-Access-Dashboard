@@ -95,9 +95,9 @@ export function ShowCallerView({
           : { text: 'text-emerald-300', bar: 'bg-emerald-400', ring: 'border-emerald-500/30 bg-emerald-950/10' };
 
   return (
-    <div className="mx-auto grid w-full max-w-[1680px] flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-12">
+    <div className="glass-enter mx-auto grid w-full max-w-[1680px] flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-12">
       {/* Left: Interactive Cue Sheet */}
-      <section className="studio-card flex min-h-[420px] flex-col rounded-xl p-3.5 lg:col-span-4">
+      <section className="studio-card flex min-h-[420px] flex-col rounded-[24px] p-4 lg:col-span-4">
         <div className="mb-3 flex items-center justify-between border-b border-white/[0.07] pb-2.5">
           <div>
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">

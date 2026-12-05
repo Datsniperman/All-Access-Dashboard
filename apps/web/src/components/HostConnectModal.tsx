@@ -18,6 +18,7 @@ import {
   setHostUrl,
   type DiscoveredHostInfo,
 } from '../lib/api';
+import { LiquidBackdrop } from './LiquidBackdrop';
 
 interface HostConnectModalProps {
   required?: boolean;
@@ -118,8 +119,9 @@ export function HostConnectModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4">
-      <div className="studio-card flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
+      <LiquidBackdrop />
+      <div className="studio-card glass-modal-enter flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-[28px]">
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-500/35 bg-cyan-500/15 text-cyan-300">
@@ -159,7 +161,7 @@ export function HostConnectModal({
               type="button"
               disabled={scanning}
               onClick={() => void runScan()}
-              className="flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+              className="liquid-btn touch-chip flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-3.5 text-xs font-semibold text-white disabled:opacity-50"
             >
               {scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Radar className="h-3.5 w-3.5" />}
               {scanning ? 'Scanning LAN...' : 'Scan Network'}

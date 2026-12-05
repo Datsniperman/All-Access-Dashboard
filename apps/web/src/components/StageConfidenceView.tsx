@@ -10,6 +10,7 @@ import {
   type StageMessage,
 } from '@all-access/protocol';
 import { useSyncedClock } from '../hooks/useSyncedClock';
+import { LiquidBackdrop } from './LiquidBackdrop';
 
 interface StageConfidenceViewProps {
   room?: Room;
@@ -66,7 +67,8 @@ export function StageConfidenceView({
         : 'border-sky-400 bg-sky-500/20 text-sky-50';
 
   return (
-    <div className="flex h-screen w-screen flex-col justify-between bg-[#020305] bg-[radial-gradient(ellipse_75%_50%_at_50%_40%,rgba(14,165,233,0.06),transparent)] p-6 text-slate-100 select-none">
+    <div className="relative flex h-screen w-screen flex-col justify-between overflow-hidden p-6 text-slate-100 select-none">
+      <LiquidBackdrop />
       {/* Top Status Strip */}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">

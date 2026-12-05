@@ -195,8 +195,8 @@ export function OperatorAuthModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/85 p-2 sm:items-center sm:p-4">
-      <div className="studio-card max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl p-4 sm:p-5">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-2 backdrop-blur-md sm:items-center sm:p-4">
+      <div className="studio-card glass-modal-enter max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-[28px] p-4 sm:p-5">
         <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-500/35 bg-sky-500/15 text-sky-300">

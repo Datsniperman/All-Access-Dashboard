@@ -17,6 +17,7 @@ import {
   Minimize2,
   Monitor,
   Nfc,
+  Palette,
   Plus,
   Puzzle,
   Radio,
@@ -43,7 +44,15 @@ import {
   savePerfSetting,
   type PerfSetting,
 } from './lib/performance';
+import {
+  applyTheme,
+  getSavedTheme,
+  LIQUID_THEMES,
+  saveTheme,
+  type LiquidThemeId,
+} from './lib/themes';
 import { getHostUrl } from './lib/api';
+import { LiquidBackdrop } from './components/LiquidBackdrop';
 import { DashboardGrid } from './components/DashboardGrid';
 
 // Lazy-loaded heavy views & modals to keep initial mobile/low-end bundle parse ultra-fast
@@ -247,6 +256,24 @@ export function App() {
     applyPerfDocumentAttr(resolvePerfTier(initial));
     return initial;
   });
+
+  const [themeId, setThemeId] = useState<LiquidThemeId>(() => {
+    const initial = getSavedTheme();
+    applyTheme(initial);
+    return initial;
+  });
+
+  const handleSelectTheme = (nextTheme: LiquidThemeId) => {
+    setThemeId(nextTheme);
+    saveTheme(nextTheme);
+  };
+
+  const cycleTheme = () => {
+    const idx = LIQUID_THEMES.findIndex((t) => t.id === themeId);
+    const next = LIQUID_THEMES[(idx + 1) % LIQUID_THEMES.length];
+    handleSelectTheme(next.id);
+    setToast({ kind: 'info', message: `Theme: ${next.name} (${next.tagline})` });
+  };
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -501,10 +528,12 @@ export function App() {
   // Force Login Gate on Launch of Website & Android Companion App
   if (!currentOperator) {
     return (
-      <Suspense fallback={<div className="h-screen w-screen bg-[#06070a]" />}>
+      <Suspense fallback={<div className="h-screen w-screen bg-[#04060d]" />}>
         <LaunchLoginView
           snapshot={snapshot}
           connectionState={connectionState}
+          themeId={themeId}
+          onChangeTheme={handleSelectTheme}
           onLogin={loginOperator}
           onRegister={registerAccount}
           onOpenHostModal={() => setShowHostModal(true)}
@@ -585,8 +614,9 @@ export function App() {
 
   return (
     <ClockOffsetProvider value={clockOffsetMs}>
-      <div className="flex min-h-screen flex-col text-slate-100">
-        {/* Compact Header automatically streamlines on Z Flip Cover / Mobile Screens */}
+      <div className="relative flex min-h-screen flex-col text-slate-100">
+        <LiquidBackdrop />
+        {/* Frosted Liquid Glass Header */}
         <header className="studio-header-bar sticky top-0 z-30">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2 sm:px-4">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -739,8 +769,20 @@ export function App() {
 
                 <button
                   type="button"
+                  onClick={cycleTheme}
+                  className="liquid-btn hidden items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3 py-1.5 text-xs text-white/90 sm:flex"
+                  title="Switch Liquid Glass Theme"
+                >
+                  <Palette className="h-3.5 w-3.5 text-sky-300" />
+                  <span className="hidden xl:inline">
+                    {LIQUID_THEMES.find((t) => t.id === themeId)?.name ?? 'Theme'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={cyclePerfSetting}
-                  className="hidden items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/[0.08] sm:flex"
+                  className="liquid-btn hidden items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-slate-200 sm:flex"
                   title="Cycle hardware optimization profile (Auto / High / Low-Power)"
                 >
                   <Gauge className="h-3.5 w-3.5 text-emerald-300" />
@@ -833,6 +875,14 @@ export function App() {
                   <KeyRound className="h-3.5 w-3.5 text-sky-300" />
                 )}
                 <span>{currentOperator ? currentOperator.username : 'Login'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={cycleTheme}
+                className="touch-chip flex min-h-[38px] items-center justify-center rounded-full border border-white/15 bg-white/[0.07] px-2.5 text-sky-200"
+                title="Switch Liquid Glass Theme"
+              >
+                <Palette className="h-4 w-4" />
               </button>
               <button
                 type="button"
@@ -1100,7 +1150,7 @@ export function App() {
 
         <div className="flex min-h-0 flex-1">
           {!useAdaptiveMobile && (
-            <aside className="studio-rail hidden w-16 shrink-0 flex-col items-center gap-2 p-2.5 md:flex xl:w-44 xl:items-stretch">
+            <aside className="studio-rail glass-enter hidden w-16 shrink-0 flex-col items-center gap-2 p-2.5 md:my-3 md:ml-3 md:flex md:rounded-[26px] xl:w-48 xl:items-stretch">
               {(
                 [
                   ['console', 'Console Grid', LayoutDashboard],
@@ -1116,10 +1166,10 @@ export function App() {
                     key={id}
                     type="button"
                     onClick={() => setViewMode(id)}
-                    className={`flex min-h-[44px] items-center justify-center gap-2.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-all xl:justify-start ${
+                    className={`liquid-btn flex min-h-[44px] items-center justify-center gap-2.5 rounded-2xl border px-3 py-2 text-xs font-semibold transition-all xl:justify-start ${
                       active
-                        ? 'border-cyan-400/55 bg-cyan-500/15 text-cyan-100 shadow-[0_0_20px_rgba(34,211,238,0.12)]'
-                        : 'border-transparent text-slate-400 hover:border-white/10 hover:bg-white/[0.04] hover:text-slate-100'
+                        ? 'border-white/35 bg-white/15 text-white shadow-[0_0_24px_var(--lg-accent-glow)]'
+                        : 'border-transparent bg-transparent text-white/60 shadow-none hover:border-white/15 hover:bg-white/[0.07] hover:text-white'
                     }`}
                     title={label}
                   >

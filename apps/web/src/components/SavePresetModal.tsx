@@ -32,8 +32,8 @@ export function SavePresetModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="studio-card w-full max-w-md rounded-3xl p-5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
+      <div className="studio-card glass-modal-enter w-full max-w-md rounded-[28px] p-5">
         <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
           <div className="flex items-center gap-2">
             <Save className="h-4 w-4 text-sky-400" />

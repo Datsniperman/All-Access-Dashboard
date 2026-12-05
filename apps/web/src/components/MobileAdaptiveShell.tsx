@@ -1049,7 +1049,8 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
           </div>
         </section>
 
-        {/* Active Mobile Tab Content */}
+        {/* Active Mobile Tab Content (Spring Glass Entrance on Tab Switch) */}
+        <div key={tab} className="glass-enter space-y-3">
         {tab === 'cues' && (
           <div className="studio-card rounded-3xl p-4">
             <RunOfShowWidget
@@ -1282,11 +1283,12 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
             </div>
           </>
         )}
+        </div>
       </div>
 
-      {/* Floating Capsule Tab Dock (hovers above Android/iOS gesture bar) */}
+      {/* Floating Liquid Glass Capsule Tab Dock */}
       <nav
-        className="floating-dock fixed bottom-3 left-3 right-3 z-30 mx-auto grid max-w-md grid-cols-5 gap-1 rounded-full p-1.5 backdrop-blur-md"
+        className="floating-dock fixed bottom-3 left-3 right-3 z-30 mx-auto grid max-w-md grid-cols-5 gap-1 rounded-full p-1.5"
         style={{ marginBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
         {[
@@ -1307,16 +1309,16 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`touch-chip relative flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-semibold transition-all ${
+              className={`touch-chip relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-semibold transition-all duration-200 ${
                 active
-                  ? 'bg-gradient-to-b from-sky-400/25 to-sky-500/10 text-sky-200 ring-1 ring-sky-400/45 shadow-[0_0_18px_rgba(56,189,248,0.22)]'
-                  : 'text-slate-400 hover:text-slate-100'
+                  ? 'bg-gradient-to-b from-white/25 to-white/10 text-white ring-1 ring-white/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_0_20px_var(--lg-accent-glow)]'
+                  : 'text-white/55 hover:text-white'
               }`}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className={`h-4 w-4 transition-transform duration-200 ${active ? '-translate-y-0.5 scale-110' : ''}`} />
               <span>{label}</span>
               {badge && !active && (
-                <span className="absolute right-3 top-2 h-1.5 w-1.5 rounded-full bg-amber-400" />
+                <span className="absolute right-3 top-2 h-2 w-2 animate-pulse rounded-full bg-amber-400" />
               )}
             </button>
           );
