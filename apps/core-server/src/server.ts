@@ -44,6 +44,7 @@ import { AudioBridge } from './audio/audioBridge.js';
 import { PcoService, type PcoSyncConfig } from './integrations/pcoService.js';
 import { NdiDiscovery } from './integrations/ndiDiscovery.js';
 import { DiscoveryBeacon, DISCOVERY_UDP_PORT } from './integrations/discoveryBeacon.js';
+import { ProductionExtrasStore } from './integrations/productionExtras.js';
 import { ProPresenterClient } from './integrations/proPresenterClient.js';
 import { ShowControlHub } from './integrations/showControlHub.js';
 import { OscEngine } from './automation/oscEngine.js';
@@ -96,8 +97,10 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
   const settingsStore = new SettingsStore(coreDb.db);
   const authStore = new AuthStore(coreDb.db);
   const opsStore = new OpsStore(coreDb.db);
+  const productionExtras = new ProductionExtrasStore(coreDb.db);
   const stageMessagesByRoom = new Map<string, StageMessage | null>();
   const wsActorMap = new WeakMap<WebSocket, OperatorAccount | null>();
+  const wsClientIdMap = new WeakMap<WebSocket, string>();
   const pcoService = new PcoService(coreDb.db);
   const proPresenter = new ProPresenterClient();
   const showControl = new ShowControlHub(() => {
@@ -324,6 +327,12 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       integrationConfigs: settingsStore.listIntegrations(),
       ndiSources: ndiDiscovery.getSources(),
       ...telemetryHub.getSnapshotPart('main-auditorium'),
+      consoleMirror: productionExtras.getConsoleState(),
+      crewPages: productionExtras.listCrewPages(),
+      crewPresence: productionExtras.listPresence(),
+      tapLink: productionExtras.getTapLinkState(),
+      childCallByRoom: productionExtras.getChildCalls(),
+      serviceTimingHistory: productionExtras.listTimingHistory(),
       plugins: pluginManager.listInstalled(),
       alerts: buildAlerts(),
       health: buildHealth(),
@@ -357,6 +366,23 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       wsActorMap.set(ws, null);
     }
 
+    const clientId = `ws-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    wsClientIdMap.set(ws, clientId);
+    const initialActor = wsActorMap.get(ws) ?? null;
+    if (initialActor) {
+      const presence = productionExtras.upsertPresence(clientId, {
+        operatorId: initialActor.id,
+        username: initialActor.username,
+        displayName: initialActor.displayName,
+        role: initialActor.role,
+        deviceLabel: 'Connected Station',
+        checkedIn: true,
+        connectedAt: Date.now(),
+        lastSeenAt: Date.now(),
+      });
+      broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { crewPresence: presence } });
+    }
+
     const snapshotMsg: WsServerMessage = {
       type: 'system.snapshot',
       ts: Date.now(),
@@ -380,6 +406,8 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     });
 
     ws.on('close', () => {
+      const presence = productionExtras.removePresence(clientId);
+      broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { crewPresence: presence } });
       broadcast({ type: 'system.health', ts: Date.now(), payload: buildHealth() });
     });
   });
@@ -389,6 +417,10 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     payload: TimerAction,
     pushToPco = true,
   ) {
+    const prevTimer = timerEngine.getTimerState(roomId);
+    const prevItems = timerEngine.getServiceItems(roomId);
+    const prevActive = prevItems.find((i) => i.id === prevTimer?.activeItemId);
+
     const { timer, itemsChanged } = timerEngine.applyCommand(roomId, payload);
     broadcast({ type: 'timer.state', ts: Date.now(), roomId, payload: timer });
     const items = timerEngine.getServiceItems(roomId);
@@ -400,8 +432,33 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       payload.action === 'prev_item' ||
       payload.action === 'jump_to_item'
     ) {
+      if (prevTimer && prevActive && prevTimer.accumulatedMs > 5000) {
+        const actualSec = Math.round(
+          (prevTimer.accumulatedMs +
+            (prevTimer.status === 'running' && prevTimer.startedAtMs
+              ? Date.now() - prevTimer.startedAtMs
+              : 0)) /
+            1000,
+        );
+        const history = productionExtras.recordTimingEntry({
+          roomId,
+          title: prevActive.title,
+          plannedSec: prevActive.plannedDurationSec,
+          actualSec,
+          varianceSec: actualSec - prevActive.plannedDurationSec,
+          completedAt: Date.now(),
+        });
+        broadcast({
+          type: 'telemetry.state',
+          ts: Date.now(),
+          payload: { serviceTimingHistory: history },
+        });
+      }
+
       const active = items.find((i) => i.id === timer.activeItemId);
       if (active) {
+        const tapLink = productionExtras.resolveTapLinkForCue(active.title);
+        broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { tapLink } });
         if (pushToPco) {
           const pcoRec = settingsStore.listIntegrations().find((c) => c.provider === 'pco');
           const pcoCfg = (pcoRec?.config ?? {}) as Partial<PcoSyncConfig>;
@@ -475,6 +532,17 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       }
     }
 
+    const tapLink = productionExtras.resolveTapLinkForCue(
+      result.cueName,
+      result.state.currentSlide?.text ?? '',
+    );
+
+    broadcast({
+      type: 'telemetry.state',
+      ts: Date.now(),
+      payload: { tapLink },
+    });
+
     broadcast({
       type: 'show.state',
       ts: Date.now(),
@@ -522,13 +590,45 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     switch (msg.type) {
       case 'client.hello': {
         if (msg.payload.token !== undefined) {
-          wsActorMap.set(ws, authStore.getOperatorByToken(msg.payload.token ?? undefined));
+          const actor = authStore.getOperatorByToken(msg.payload.token ?? undefined);
+          wsActorMap.set(ws, actor);
+          const cid = wsClientIdMap.get(ws);
+          if (cid && actor) {
+            const presence = productionExtras.upsertPresence(cid, {
+              operatorId: actor.id,
+              username: actor.username,
+              displayName: actor.displayName,
+              role: actor.role,
+              deviceLabel: msg.payload.clientName || 'Station',
+              checkedIn: true,
+              connectedAt: Date.now(),
+              lastSeenAt: Date.now(),
+            });
+            broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { crewPresence: presence } });
+          }
         }
         break;
       }
 
       case 'client.auth': {
-        wsActorMap.set(ws, authStore.getOperatorByToken(msg.payload.token ?? undefined));
+        const actor = authStore.getOperatorByToken(msg.payload.token ?? undefined);
+        wsActorMap.set(ws, actor);
+        const cid = wsClientIdMap.get(ws);
+        if (cid) {
+          const presence = actor
+            ? productionExtras.upsertPresence(cid, {
+                operatorId: actor.id,
+                username: actor.username,
+                displayName: actor.displayName,
+                role: actor.role,
+                deviceLabel: 'Signed In',
+                checkedIn: true,
+                connectedAt: Date.now(),
+                lastSeenAt: Date.now(),
+              })
+            : productionExtras.removePresence(cid);
+          broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { crewPresence: presence } });
+        }
         break;
       }
 
@@ -656,6 +756,26 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
           } else if (p.action === 'trigger_cue' && p.cueName) {
             const result = proPresenter.triggerCue(p.cueName);
             await handleProPresenterResult(result, p.roomId ?? 'main-auditorium');
+          } else if (
+            p.action === 'clear_all' ||
+            p.action === 'clear_text' ||
+            p.action === 'clear_media' ||
+            p.action === 'clear_props'
+          ) {
+            const layer =
+              p.action === 'clear_all'
+                ? 'all'
+                : p.action === 'clear_text'
+                  ? 'text'
+                  : p.action === 'clear_media'
+                    ? 'media'
+                    : 'props';
+            const ppState = await proPresenter.clearLayer(layer);
+            broadcast({
+              type: 'show.state',
+              ts: Date.now(),
+              payload: { proPresenter: ppState },
+            });
           }
         } else if (p.target === 'obs') {
           if (p.action === 'set_scene' && p.sceneName) showControl.setObsScene(p.sceneName);
@@ -692,6 +812,72 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
         break;
       }
 
+      case 'console.command': {
+        if (!canWsOperate(ws, ['audio'])) break;
+        const p = msg.payload;
+        let consoleMirror = productionExtras.getConsoleState();
+        if (p.action === 'set_model') consoleMirror = productionExtras.setConsoleModel(p.model, p.host);
+        else if (p.action === 'set_fader') consoleMirror = productionExtras.setConsoleFader(p.ch, p.faderDb);
+        else if (p.action === 'toggle_mute') consoleMirror = productionExtras.toggleConsoleMute(p.ch, p.muted);
+        else if (p.action === 'toggle_solo') consoleMirror = productionExtras.toggleConsoleSolo(p.ch);
+        else if (p.action === 'toggle_automix_hold') consoleMirror = productionExtras.toggleAutomixHold(p.enabled);
+        else if (p.action === 'push_pco_names') {
+          const gear = telemetryHub.getSnapshotPart(p.roomId).stageGear;
+          consoleMirror = productionExtras.pushPcoMicNames(gear);
+        }
+        broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { consoleMirror } });
+        break;
+      }
+
+      case 'crew.command': {
+        const actor = wsActorMap.get(ws) ?? null;
+        const p = msg.payload;
+        if (p.action === 'send_page') {
+          if (!canWsOperate(ws, ['operator', 'audio'])) break;
+          const target = p.targetOperatorId
+            ? authStore.listOperators().find((o) => o.id === p.targetOperatorId)
+            : null;
+          const crewPages = productionExtras.sendCrewPage({
+            targetOperatorId: p.targetOperatorId,
+            targetDisplayName: target ? target.displayName : 'All Crew',
+            senderName: actor?.displayName ?? 'Director',
+            message: p.message,
+            urgent: p.urgent,
+          });
+          broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { crewPages } });
+        } else if (p.action === 'confirm_page') {
+          const crewPages = productionExtras.confirmCrewPage(
+            p.pageId,
+            actor?.displayName ?? 'Crew Member',
+          );
+          broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { crewPages } });
+        } else if (p.action === 'check_in') {
+          const cid = wsClientIdMap.get(ws);
+          if (cid) {
+            const crewPresence = productionExtras.setPresenceCheckIn(cid, p.checkedIn);
+            broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { crewPresence } });
+          }
+        }
+        break;
+      }
+
+      case 'taplink.command': {
+        if (!canWsOperate(ws, ['operator'])) break;
+        const actor = wsActorMap.get(ws) ?? null;
+        const p = msg.payload;
+        const childCallByRoom =
+          p.action === 'child_call_set'
+            ? productionExtras.setChildCall(
+                p.roomId,
+                p.code,
+                p.note ?? '',
+                actor?.displayName ?? 'Director',
+              )
+            : productionExtras.clearChildCall(p.roomId);
+        broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { childCallByRoom } });
+        break;
+      }
+
       default: {
         const errMsg: WsServerMessage = {
           type: 'server.error',
@@ -707,6 +893,38 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
 
   app.get('/api/health', async () => buildHealth());
   app.get('/api/snapshot', async () => buildSnapshot());
+
+  // TapLink dynamic NFC / QR landing redirect (`/go` & `/go/:slug`)
+  const handleTapRedirect = async (
+    request: FastifyRequest<{ Querystring: { format?: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const { url, state } = productionExtras.recordTapRedirect();
+    broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { tapLink: state } });
+    if (request.query?.format === 'json') {
+      return { redirectTo: url, state };
+    }
+    return reply.redirect(url);
+  };
+  app.get('/go', handleTapRedirect);
+  app.get('/go/:slug', handleTapRedirect);
+
+  app.put<{ Body: { defaultUrl: string; rules: SystemSnapshot['tapLink']['rules'] } }>(
+    '/api/taplink',
+    async (request, reply) => {
+      const admin = requireAdmin(request, reply);
+      if (!admin) return;
+      const tapLink = productionExtras.saveTapLinkConfig(
+        request.body.defaultUrl ?? '',
+        request.body.rules ?? [],
+      );
+      recordAudit(admin, 'taplink.update', 'taplink', `Updated ${tapLink.rules.length} NFC TapLink rules`);
+      broadcast({ type: 'telemetry.state', ts: Date.now(), payload: { tapLink } });
+      return tapLink;
+    },
+  );
+
+  app.get('/api/service-timing', async () => productionExtras.listTimingHistory());
 
   app.post<{ Params: { roomId: string }; Body: TimerAction }>(
     '/api/rooms/:roomId/timer',

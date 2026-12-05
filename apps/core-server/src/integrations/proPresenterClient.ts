@@ -79,6 +79,10 @@ export class ProPresenterClient {
     autoTrackEnabled: true,
     currentSlide: DEMO_SLIDES[0].slides[0],
     nextSlide: DEMO_SLIDES[0].slides[1] ?? null,
+    countdowns: [
+      { name: 'Service Countdown', remainingSec: 270, overrun: false },
+      { name: 'Segment Target', remainingSec: 420, overrun: false },
+    ],
     playlistItems: DEMO_SLIDES.map((d, i) => ({
       uuid: `pl-${i}`,
       name: d.presentation,
@@ -278,6 +282,28 @@ export class ProPresenterClient {
       this.slideIdx = 0;
     }
     return this.syncDeckSnapshot(prevCue);
+  }
+
+  async clearLayer(layer: 'all' | 'text' | 'media' | 'props'): Promise<ProPresenterState> {
+    if (this.state.mode === 'live' && this.state.host) {
+      const targetPath =
+        layer === 'all' ? '/v1/clear/group/All' : `/v1/clear/layer/${layer}`;
+      try {
+        await fetch(`http://${this.state.host}:${this.state.port}${targetPath}`, {
+          signal: AbortSignal.timeout(1000),
+        });
+      } catch {
+        // Soft fail so a booth network blip never crashes control
+      }
+    }
+
+    if (layer === 'all' || layer === 'text') {
+      this.state = {
+        ...this.state,
+        currentSlide: null,
+      };
+    }
+    return this.state;
   }
 
   /**

@@ -500,6 +500,21 @@ export function RunOfShowWidget({
       <div className="flex flex-col gap-1.5">
         {items.map((item, index) => {
           const isActive = timer?.activeItemId === item.id;
+          const baseStartMs = timer?.startedAtMs ?? Date.now();
+          const activeIndex = items.findIndex((x) => x.id === timer?.activeItemId);
+          let offsetSec = 0;
+          if (activeIndex >= 0 && index >= activeIndex) {
+            for (let k = activeIndex; k < index; k++) {
+              offsetSec += items[k].plannedDurationSec;
+            }
+          } else {
+            for (let k = 0; k < index; k++) {
+              offsetSec += items[k].plannedDurationSec;
+            }
+          }
+          const wallClock = new Date(
+            (activeIndex >= 0 && index >= activeIndex ? baseStartMs : Date.now()) + offsetSec * 1000,
+          ).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
           return (
             <div
               key={item.id}
@@ -513,6 +528,9 @@ export function RunOfShowWidget({
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="w-4 font-mono text-[10px] tabular-nums text-slate-500">
                     {String(index + 1).padStart(2, '0')}
+                  </span>
+                  <span className="hidden rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] tabular-nums text-cyan-300 sm:inline">
+                    {wallClock}
                   </span>
                   {itemIcon(item.itemType)}
                   <span

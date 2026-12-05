@@ -7,6 +7,11 @@
   --aa-hinge-bottom: 0px;
   --aa-hinge-left: 0px;
   --aa-hinge-right: 0px;
+  --aa-bg-canvas: #06070a;
+  --aa-surface-top: #0e1118;
+  --aa-surface-bot: #090b10;
+  --aa-border: rgba(255, 255, 255, 0.08);
+  --aa-accent: #22d3ee;
 }
 
 @layer base {
@@ -14,11 +19,13 @@
   body,
   #root {
     height: 100%;
-    background-color: #05070c;
+    background-color: var(--aa-bg-canvas);
     background-image:
-      radial-gradient(ellipse 80% 45% at 50% -10%, rgba(14, 165, 233, 0.09), transparent),
-      radial-gradient(ellipse 60% 35% at 85% 15%, rgba(99, 102, 241, 0.05), transparent);
-    color: #f1f5f9;
+      linear-gradient(to right, rgba(255, 255, 255, 0.018) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.018) 1px, transparent 1px),
+      radial-gradient(ellipse 90% 45% at 50% -12%, rgba(34, 211, 238, 0.11), transparent);
+    background-size: 36px 36px, 36px 36px, 100% 100%;
+    color: #eef2f7;
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
   }
@@ -28,25 +35,31 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Lightweight hardware-friendly Studio Surface tokens (zero continuous GPU blur readbacks) */
+/* Signature Obsidian Telemetry Hardware Panels (zero continuous GPU blur overhead) */
 .studio-card {
-  background: linear-gradient(180deg, #101622 0%, #0a0e16 100%);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  position: relative;
+  background: linear-gradient(180deg, var(--aa-surface-top) 0%, var(--aa-surface-bot) 100%);
+  border: 1px solid var(--aa-border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    0 8px 22px -12px rgba(0, 0, 0, 0.65);
+    0 12px 26px -14px rgba(0, 0, 0, 0.85);
 }
 
 .studio-inset {
-  background: #070a10;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.4);
+  background: #05070b;
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  box-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.55);
 }
 
 .studio-header-bar {
-  background: linear-gradient(180deg, #0d121d 0%, #080b12 100%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, #0b0e15 0%, #07090e 100%);
+  border-bottom: 1px solid rgba(34, 211, 238, 0.14);
   padding-top: env(safe-area-inset-top, 0px);
+}
+
+.studio-rail {
+  background: linear-gradient(180deg, #090b11 0%, #06070a 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .studio-grid-item {
@@ -54,17 +67,17 @@
 }
 
 .studio-input {
-  background-color: #06090f;
-  border: 1px solid rgba(148, 163, 184, 0.18);
+  background-color: #04060a;
+  border: 1px solid rgba(148, 163, 184, 0.2);
   color: #f1f5f9;
-  border-radius: 0.5rem;
-  transition: border-color 0.12s ease;
+  border-radius: 0.625rem;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .studio-input:focus {
   outline: none;
-  border-color: rgba(56, 189, 248, 0.65);
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.15);
+  border-color: rgba(34, 211, 238, 0.72);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.16);
 }
 
 /* GPU-only meter fill transform avoids CSS width reflows */
@@ -73,13 +86,13 @@
   will-change: transform;
 }
 
-/* Ergonomic mobile floating dock & touch targets */
+/* Ergonomic mobile floating capsule dock & touch targets */
 .floating-dock {
-  background: linear-gradient(180deg, rgba(16, 23, 38, 0.94) 0%, rgba(9, 13, 22, 0.97) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(13, 17, 26, 0.95) 0%, rgba(7, 9, 14, 0.98) 100%);
+  border: 1px solid rgba(34, 211, 238, 0.22);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 16px 40px -8px rgba(0, 0, 0, 0.78);
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 18px 42px -6px rgba(0, 0, 0, 0.88);
 }
 
 .touch-chip {
@@ -102,13 +115,18 @@
 }
 
 /* Low-Power / Weak Hardware Mode */
+[data-perf='low'] body,
+[data-perf='low'] #root {
+  background-image: none;
+}
+
 [data-perf='low'] .animate-pulse,
 [data-perf='low'] .animate-spin {
   animation: none !important;
 }
 
 [data-perf='low'] .studio-card {
-  background: #0b0f17;
+  background: #0a0c12;
   box-shadow: none;
 }
 
@@ -142,8 +160,8 @@
 
 /* Show-ready dark customization for react-grid-layout */
 .react-grid-item.react-grid-placeholder {
-  background: rgba(56, 189, 248, 0.14) !important;
-  border: 1px dashed rgba(56, 189, 248, 0.7) !important;
+  background: rgba(34, 211, 238, 0.14) !important;
+  border: 1px dashed rgba(34, 211, 238, 0.7) !important;
   border-radius: 0.75rem;
   opacity: 1 !important;
 }
@@ -158,7 +176,6 @@
   opacity: 0.9;
 }
 
-/* Custom slim dark scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -167,9 +184,6 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(148, 163, 184, 0.2);
   border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.42);
 }

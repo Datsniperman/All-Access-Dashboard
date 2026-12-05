@@ -4,10 +4,12 @@ import type {
   AudioMetersFrame,
   AudioRouteConfig,
   DashboardPreset,
+  OperatorAccount,
   ProductionNote,
   RtaSmoothing,
   RtaSpectrumFrame,
   SystemSnapshot,
+  TapLinkRule,
   TimerAction,
   WidgetInstance,
   WsClientMessage,
@@ -31,6 +33,9 @@ import { ServiceChecklistWidget } from './widgets/ServiceChecklistWidget';
 import { ProductionNotesWidget } from './widgets/ProductionNotesWidget';
 import { PluginWidget } from './widgets/PluginWidget';
 import { SystemStatusWidget } from './widgets/SystemStatusWidget';
+import { ConsoleMirrorWidget } from './widgets/ConsoleMirrorWidget';
+import { CrewPagingWidget } from './widgets/CrewPagingWidget';
+import { TapLinkSignageWidget } from './widgets/TapLinkSignageWidget';
 
 const ResponsiveGridLayout = WidthProvider(Responsive);
 
@@ -52,6 +57,9 @@ const MemoChecklist = memo(ServiceChecklistWidget);
 const MemoNotes = memo(ProductionNotesWidget);
 const MemoPlugin = memo(PluginWidget);
 const MemoSystemStatus = memo(SystemStatusWidget);
+const MemoConsoleMirror = memo(ConsoleMirrorWidget);
+const MemoCrewPaging = memo(CrewPagingWidget);
+const MemoTapLink = memo(TapLinkSignageWidget);
 
 interface DashboardGridProps {
   preset: DashboardPreset;
@@ -59,6 +67,7 @@ interface DashboardGridProps {
   audioMeters: AudioMetersFrame;
   rtaSpectrum: RtaSpectrumFrame;
   selectedRoomId: string;
+  currentOperator: OperatorAccount | null;
   isAdmin: boolean;
   canOperateShow: boolean;
   canOperateAudio: boolean;
@@ -74,6 +83,10 @@ interface DashboardGridProps {
   onDeleteAudioRoute: (routeId: string) => void;
   onChangeRtaSmoothing: (smoothing: RtaSmoothing) => void;
   onShowCommand: (payload: Extract<WsClientMessage, { type: 'show.command' }>['payload']) => void;
+  onConsoleCommand: (payload: Extract<WsClientMessage, { type: 'console.command' }>['payload']) => void;
+  onCrewCommand: (payload: Extract<WsClientMessage, { type: 'crew.command' }>['payload']) => void;
+  onTapLinkCommand: (payload: Extract<WsClientMessage, { type: 'taplink.command' }>['payload']) => void;
+  onSaveTapLink: (defaultUrl: string, rules: TapLinkRule[]) => Promise<void>;
   onOpenStageMessage?: () => void;
   onClearStageMessage?: (roomId: string) => void;
   onToggleChecklist: (roomId: string, itemId: string, completed: boolean) => Promise<void>;
@@ -94,6 +107,7 @@ export const DashboardGrid = memo(function DashboardGrid({
   audioMeters,
   rtaSpectrum,
   selectedRoomId,
+  currentOperator,
   isAdmin,
   canOperateShow,
   canOperateAudio,
@@ -109,6 +123,10 @@ export const DashboardGrid = memo(function DashboardGrid({
   onDeleteAudioRoute,
   onChangeRtaSmoothing,
   onShowCommand,
+  onConsoleCommand,
+  onCrewCommand,
+  onTapLinkCommand,
+  onSaveTapLink,
   onOpenStageMessage,
   onClearStageMessage,
   onToggleChecklist,
@@ -304,6 +322,13 @@ export const DashboardGrid = memo(function DashboardGrid({
                   onToggleAutoTrack={(enabled) =>
                     onShowCommand({ target: 'propresenter', action: 'toggle_autotrack', enabled })
                   }
+                  onClearLayer={(layer) =>
+                    onShowCommand({
+                      target: 'propresenter',
+                      action: layer,
+                      roomId: effectiveRoomId,
+                    })
+                  }
                 />
               )}
               {widget.widgetType === 'show-control' && (
@@ -376,6 +401,55 @@ export const DashboardGrid = memo(function DashboardGrid({
                   isAdmin={isAdmin}
                   onAddNote={onAddNote}
                   onUpdateSeverity={onUpdateNoteSeverity}
+                />
+              )}
+              {widget.widgetType === 'console-mirror' && (
+                <MemoConsoleMirror
+                  state={snapshot.consoleMirror}
+                  canOperate={canOperateAudio}
+                  onSetModel={(model) => onConsoleCommand({ action: 'set_model', model })}
+                  onSetFader={(ch, faderDb) => onConsoleCommand({ action: 'set_fader', ch, faderDb })}
+                  onToggleMute={(ch) => onConsoleCommand({ action: 'toggle_mute', ch })}
+                  onToggleSolo={(ch) => onConsoleCommand({ action: 'toggle_solo', ch })}
+                  onToggleAutomixHold={() => onConsoleCommand({ action: 'toggle_automix_hold' })}
+                  onPushPcoNames={() =>
+                    onConsoleCommand({ action: 'push_pco_names', roomId: effectiveRoomId })
+                  }
+                />
+              )}
+              {widget.widgetType === 'crew-paging' && (
+                <MemoCrewPaging
+                  operators={snapshot.operators}
+                  pages={snapshot.crewPages}
+                  presence={snapshot.crewPresence}
+                  currentOperator={currentOperator}
+                  canOperate={canOperateShow || canOperateAudio}
+                  onSendPage={(targetOperatorId, message, urgent) =>
+                    onCrewCommand({ action: 'send_page', targetOperatorId, message, urgent })
+                  }
+                  onConfirmPage={(pageId) =>
+                    onCrewCommand({ action: 'confirm_page', pageId })
+                  }
+                  onSetCheckIn={(checkedIn) =>
+                    onCrewCommand({ action: 'check_in', checkedIn })
+                  }
+                />
+              )}
+              {widget.widgetType === 'taplink-signage' && (
+                <MemoTapLink
+                  roomId={effectiveRoomId}
+                  tapLink={snapshot.tapLink}
+                  childCall={snapshot.childCallByRoom[effectiveRoomId] ?? null}
+                  timingHistory={snapshot.serviceTimingHistory}
+                  isAdmin={isAdmin}
+                  canOperateShow={canOperateShow}
+                  onSetChildCall={(rid, code, note) =>
+                    onTapLinkCommand({ action: 'child_call_set', roomId: rid, code, note })
+                  }
+                  onClearChildCall={(rid) =>
+                    onTapLinkCommand({ action: 'child_call_clear', roomId: rid })
+                  }
+                  onSaveTapLink={onSaveTapLink}
                 />
               )}
               {widget.widgetType === 'plugin-widget' && (

@@ -3,6 +3,7 @@ import {
   computeTimerMetrics,
   formatClockMs,
   formatSignedDriftMs,
+  type ChildCallAlert,
   type Room,
   type RoomTimerState,
   type ServiceItem,
@@ -15,6 +16,7 @@ interface StageConfidenceViewProps {
   timer?: RoomTimerState;
   items: ServiceItem[];
   stageMessage: StageMessage | null;
+  childCall?: ChildCallAlert | null;
   nowMs?: number;
   readOnly?: boolean;
   onExitStageView?: () => void;
@@ -25,6 +27,7 @@ export function StageConfidenceView({
   timer,
   items,
   stageMessage,
+  childCall,
   nowMs,
   readOnly = false,
   onExitStageView,
@@ -82,6 +85,11 @@ export function StageConfidenceView({
         </div>
 
         <div className="flex items-center gap-4">
+          {childCall && (
+            <span className="rounded-xl border border-amber-400/70 bg-amber-500/25 px-3.5 py-1 font-mono text-sm font-black text-amber-100">
+              PARENT #{childCall.code}
+            </span>
+          )}
           {metrics && (
             <span
               className={`rounded-full border px-3.5 py-1 font-mono text-sm font-bold tabular-nums ${

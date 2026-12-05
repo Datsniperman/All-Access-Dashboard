@@ -141,6 +141,9 @@ export type WidgetType =
   | 'comms-transcript'
   | 'service-checklist'
   | 'production-notes'
+  | 'console-mirror'
+  | 'crew-paging'
+  | 'taplink-signage'
   | 'plugin-widget'
   | 'system-status';
 
@@ -271,6 +274,12 @@ export interface ProPresenterSlide {
   groupName?: string;
 }
 
+export interface ProPresenterCountdown {
+  name: string;
+  remainingSec: number;
+  overrun: boolean;
+}
+
 export interface ProPresenterState {
   connected: boolean;
   mode: 'live' | 'simulator';
@@ -281,6 +290,7 @@ export interface ProPresenterState {
   autoTrackEnabled: boolean;
   currentSlide: ProPresenterSlide | null;
   nextSlide: ProPresenterSlide | null;
+  countdowns?: ProPresenterCountdown[];
   playlistItems: Array<{ uuid: string; name: string; cueMatch: string }>;
 }
 
@@ -586,6 +596,86 @@ export interface Esp32TelemetryFrame {
   tally: 'idle' | 'preview' | 'program';
 }
 
+export type ConsoleModel = 'x32' | 'm32' | 'sq' | 'avantis' | 'dlive' | 'simulator';
+
+export interface ConsoleChannelStrip {
+  ch: number;
+  label: string;
+  color: string;
+  faderDb: number;
+  muted: boolean;
+  solo: boolean;
+  phantom48v: boolean;
+  meterLevel: number;
+  automixGroup: boolean;
+}
+
+export interface ConsoleMirrorState {
+  model: ConsoleModel;
+  connected: boolean;
+  host: string;
+  automixHold: boolean;
+  lastPcoPushAt: number | null;
+  channels: ConsoleChannelStrip[];
+}
+
+export interface CrewPage {
+  id: string;
+  targetOperatorId: string | null;
+  targetDisplayName: string;
+  senderName: string;
+  message: string;
+  urgent: boolean;
+  createdAt: number;
+  confirmedBy: string[];
+  confirmedAt: number | null;
+}
+
+export interface CrewPresenceMember {
+  operatorId: string | null;
+  username: string;
+  displayName: string;
+  role: OperatorRole | 'guest';
+  deviceLabel: string;
+  checkedIn: boolean;
+  connectedAt: number;
+  lastSeenAt: number;
+}
+
+export interface TapLinkRule {
+  id: string;
+  cueMatch: string;
+  label: string;
+  targetUrl: string;
+}
+
+export interface TapLinkState {
+  defaultUrl: string;
+  activeLabel: string;
+  activeUrl: string;
+  matchedCue: string | null;
+  tapCount: number;
+  rules: TapLinkRule[];
+}
+
+export interface ChildCallAlert {
+  roomId: string;
+  code: string;
+  note: string;
+  sentBy: string;
+  updatedAtMs: number;
+}
+
+export interface ServiceTimingEntry {
+  id: string;
+  roomId: string;
+  title: string;
+  plannedSec: number;
+  actualSec: number;
+  varianceSec: number;
+  completedAt: number;
+}
+
 export interface SystemSnapshot {
   serverTimeMs: number;
   setupCompleted: boolean;
@@ -621,6 +711,12 @@ export interface SystemSnapshot {
   videoFeeds: VideoFeedState[];
   broadcastMetrics: BroadcastMetricsState;
   commsTranscript: CommsTranscriptLine[];
+  consoleMirror: ConsoleMirrorState;
+  crewPages: CrewPage[];
+  crewPresence: CrewPresenceMember[];
+  tapLink: TapLinkState;
+  childCallByRoom: Record<string, ChildCallAlert | null>;
+  serviceTimingHistory: ServiceTimingEntry[];
   plugins: InstalledPlugin[];
   alerts: ProductionAlert[];
   health: SystemHealth;
@@ -673,12 +769,54 @@ export type WsClientMessage =
   | {
       type: 'show.command';
       payload:
-        | { target: 'propresenter'; action: 'next' | 'prev' | 'trigger_cue' | 'toggle_autotrack'; roomId?: string; cueName?: string; enabled?: boolean }
+        | {
+            target: 'propresenter';
+            action:
+              | 'next'
+              | 'prev'
+              | 'trigger_cue'
+              | 'toggle_autotrack'
+              | 'clear_all'
+              | 'clear_text'
+              | 'clear_media'
+              | 'clear_props';
+            roomId?: string;
+            cueName?: string;
+            enabled?: boolean;
+          }
         | { target: 'obs'; action: 'set_scene' | 'toggle_stream' | 'toggle_record' | 'sync'; sceneName?: string }
         | { target: 'vmix'; action: 'cut' | 'preview'; input?: number }
         | { target: 'qsys'; action: 'set_control'; name: string; value: number }
         | { target: 'companion'; action: 'press'; page: number; row: number; col: number }
         | { target: 'pco'; action: 'sync_demo' | 'sync_live'; roomId: string };
+    }
+  | {
+      type: 'console.command';
+      payload:
+        | { action: 'set_model'; model: ConsoleModel; host?: string }
+        | { action: 'set_fader'; ch: number; faderDb: number }
+        | { action: 'toggle_mute'; ch: number; muted?: boolean }
+        | { action: 'toggle_solo'; ch: number }
+        | { action: 'toggle_automix_hold'; enabled?: boolean }
+        | { action: 'push_pco_names'; roomId: string };
+    }
+  | {
+      type: 'crew.command';
+      payload:
+        | {
+            action: 'send_page';
+            targetOperatorId: string | null;
+            message: string;
+            urgent: boolean;
+          }
+        | { action: 'confirm_page'; pageId: string }
+        | { action: 'check_in'; checkedIn: boolean };
+    }
+  | {
+      type: 'taplink.command';
+      payload:
+        | { action: 'child_call_set'; roomId: string; code: string; note?: string }
+        | { action: 'child_call_clear'; roomId: string };
     };
 
 export type WsServerMessage =
@@ -692,7 +830,7 @@ export type WsServerMessage =
   | { type: 'audio.rta'; ts: number; payload: RtaSpectrumFrame }
   | { type: 'midi.event'; ts: number; payload: MidiMessageEvent }
   | { type: 'show.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'proPresenter' | 'pcoLive' | 'obs' | 'vmix' | 'qsys' | 'companion' | 'automationRules'>> }
-  | { type: 'telemetry.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'rfChannels' | 'smaart' | 'stageGear' | 'ndiSources' | 'videoFeeds' | 'broadcastMetrics' | 'commsTranscript' | 'plugins' | 'alerts'>> }
+  | { type: 'telemetry.state'; ts: number; payload: Partial<Pick<SystemSnapshot, 'rfChannels' | 'smaart' | 'stageGear' | 'ndiSources' | 'videoFeeds' | 'broadcastMetrics' | 'commsTranscript' | 'consoleMirror' | 'crewPages' | 'crewPresence' | 'tapLink' | 'childCallByRoom' | 'serviceTimingHistory' | 'plugins' | 'alerts'>> }
   | { type: 'stage.message'; ts: number; roomId: string; payload: StageMessage | null }
   | { type: 'checklist.updated'; ts: number; roomId: string; payload: ChecklistItem[] }
   | { type: 'notes.updated'; ts: number; payload: ProductionNote[] }

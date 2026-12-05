@@ -21,27 +21,26 @@ export function WidgetShell({
   headerRight,
   children,
 }: WidgetShellProps) {
+  const accentColor = room?.color ?? '#22d3ee';
+
   return (
     <div
-      className={`studio-card flex h-full w-full flex-col overflow-hidden rounded-xl transition-all hover:border-white/[0.14] ${accentClass}`}
+      className={`studio-card flex h-full w-full flex-col overflow-hidden rounded-2xl border-l-2 transition-colors hover:border-white/[0.16] ${accentClass}`}
+      style={{ borderLeftColor: accentColor }}
     >
       <div
-        className={`flex items-center justify-between border-b border-white/[0.06] bg-white/[0.02] px-3.5 py-2 ${
+        className={`flex items-center justify-between border-b border-white/[0.06] bg-black/30 px-3.5 py-2 ${
           isLocked ? '' : 'widget-drag-handle cursor-grab active:cursor-grabbing'
         }`}
       >
         <div className="flex min-w-0 items-center gap-2">
           {!isLocked && <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-slate-500" />}
-          {room ? (
-            <span
-              className="h-2 w-2 shrink-0 rounded-full shadow-[0_0_8px_currentColor]"
-              style={{ backgroundColor: room.color, color: room.color }}
-              title={room.name}
-            />
-          ) : (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400/60" />
-          )}
-          <span className="truncate text-[11px] font-bold uppercase tracking-wider text-slate-200">
+          <span
+            className="h-2 w-2 shrink-0 rounded-sm"
+            style={{ backgroundColor: accentColor }}
+            title={room?.name ?? 'System'}
+          />
+          <span className="truncate font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-slate-200">
             {widget.title}
           </span>
         </div>
@@ -55,8 +54,8 @@ export function WidgetShell({
                 e.stopPropagation();
                 onRemove(widget.id);
               }}
-              className="rounded-md p-0.5 text-slate-500 transition-colors hover:bg-red-500/15 hover:text-red-400"
-              title="Remove widget (Admin)"
+              className="rounded-lg p-1 text-slate-500 transition-colors hover:bg-red-500/15 hover:text-red-400"
+              title="Remove widget"
             >
               <X className="h-3.5 w-3.5" />
             </button>

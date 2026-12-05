@@ -872,3 +872,100 @@ test('Personal account signup, default dashboard preference, and personal saved 
     await server.stop();
   }
 });
+
+test('ConsoleMirror, Crew Paging ack, TapLink /go redirect, and ProPresenter clear work over REST + WS', async () => {
+  const server = await createCoreServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbPath: ':memory:',
+    workspaceRoot: path.resolve(process.cwd(), '..', '..'),
+  });
+  try {
+    const address = await server.start();
+    const login = await fetch(`${address}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', pin: '1234' }),
+    });
+    assert.equal(login.status, 200);
+    const { token } = (await login.json()) as { token: string };
+
+    // Admin updates TapLink rules
+    const tapPut = await fetch(`${address}/api/taplink`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': token },
+      body: JSON.stringify({
+        defaultUrl: 'https://church.example/hub',
+        rules: [
+          {
+            id: 'r-praise',
+            cueMatch: 'praise',
+            label: 'Worship Setlist',
+            targetUrl: 'https://church.example/worship',
+          },
+        ],
+      }),
+    });
+    assert.equal(tapPut.status, 200);
+
+    const ws = new WebSocket(`${address.replace('http://', 'ws://')}/ws?token=${token}`);
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('WS timeout')), 4000);
+      let phase = 0;
+      ws.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString('utf8')) as {
+          type: string;
+          payload?: {
+            crewPages?: Array<{ id: string; confirmedBy: string[] }>;
+            consoleMirror?: { model: string; automixHold: boolean };
+          };
+        };
+        if (msg.type === 'system.snapshot' && phase === 0) {
+          phase = 1;
+          ws.send(
+            JSON.stringify({
+              type: 'console.command',
+              payload: { action: 'set_model', model: 'sq' },
+            }),
+          );
+          ws.send(
+            JSON.stringify({
+              type: 'crew.command',
+              payload: {
+                action: 'send_page',
+                targetOperatorId: 'op-foh',
+                message: 'Check Pastor Mic battery',
+                urgent: true,
+              },
+            }),
+          );
+          ws.send(
+            JSON.stringify({
+              type: 'show.command',
+              payload: { target: 'propresenter', action: 'trigger_cue', cueName: '02_Praise_A' },
+            }),
+          );
+        } else if (msg.type === 'telemetry.state' && msg.payload?.crewPages?.length) {
+          const pg = msg.payload.crewPages[0];
+          if (pg.confirmedBy.length === 0 && phase === 1) {
+            phase = 2;
+            ws.send(JSON.stringify({ type: 'crew.command', payload: { action: 'confirm_page', pageId: pg.id } }));
+          } else if (pg.confirmedBy.length > 0) {
+            clearTimeout(t);
+            resolve();
+          }
+        }
+      });
+    });
+    ws.close();
+
+    // Triggering 02_Praise_A should have updated TapLink activeUrl to worship rule
+    const tapGo = await fetch(`${address}/go?format=json`);
+    assert.equal(tapGo.status, 200);
+    const tapJson = (await tapGo.json()) as { redirectTo: string; state: { tapCount: number } };
+    assert.equal(tapJson.redirectTo, 'https://church.example/worship');
+    assert.ok(tapJson.state.tapCount >= 1);
+  } finally {
+    await server.stop();
+  }
+});

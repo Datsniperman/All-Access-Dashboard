@@ -1,7 +1,9 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Bell,
   Bookmark,
+  CheckCircle2,
   CheckSquare,
   Clock,
   Crown,
@@ -34,6 +36,7 @@ import {
   type RtaSmoothing,
   type RtaSpectrumFrame,
   type SystemSnapshot,
+  type TapLinkRule,
   type TimerAction,
   type WsClientMessage,
 } from '@all-access/protocol';
@@ -52,6 +55,9 @@ import { ShowControlWidget } from './widgets/ShowControlWidget';
 import { VideoMonitorWidget } from './widgets/VideoMonitorWidget';
 import { BroadcastMetricsWidget } from './widgets/BroadcastMetricsWidget';
 import { CommsTranscriptWidget } from './widgets/CommsTranscriptWidget';
+import { ConsoleMirrorWidget } from './widgets/ConsoleMirrorWidget';
+import { CrewPagingWidget } from './widgets/CrewPagingWidget';
+import { TapLinkSignageWidget } from './widgets/TapLinkSignageWidget';
 
 interface MobileAdaptiveShellProps {
   viewport: FoldPostureState;
@@ -83,6 +89,10 @@ interface MobileAdaptiveShellProps {
   onDeleteAudioRoute: (routeId: string) => void;
   onChangeRtaSmoothing: (smoothing: RtaSmoothing) => void;
   onShowCommand: (payload: Extract<WsClientMessage, { type: 'show.command' }>['payload']) => void;
+  onConsoleCommand: (payload: Extract<WsClientMessage, { type: 'console.command' }>['payload']) => void;
+  onCrewCommand: (payload: Extract<WsClientMessage, { type: 'crew.command' }>['payload']) => void;
+  onTapLinkCommand: (payload: Extract<WsClientMessage, { type: 'taplink.command' }>['payload']) => void;
+  onSaveTapLink: (defaultUrl: string, rules: TapLinkRule[]) => Promise<void>;
   onToggleChecklist: (roomId: string, itemId: string, completed: boolean) => Promise<void>;
   onResetChecklist: (roomId: string) => Promise<void>;
   onAddNote: (input: {
@@ -127,6 +137,10 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
   onDeleteAudioRoute,
   onChangeRtaSmoothing,
   onShowCommand,
+  onConsoleCommand,
+  onCrewCommand,
+  onTapLinkCommand,
+  onSaveTapLink,
   onToggleChecklist,
   onResetChecklist,
   onAddNote,
@@ -156,6 +170,27 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
     (splRoute ? audioMeters.channels.find((c) => c.routeId === splRoute.id) : undefined) ??
     audioMeters.channels[0];
   const pendingChecklist = checklist.filter((c) => !c.completed).length;
+
+  const myDisplayName = currentOperator?.displayName ?? '';
+  const pendingPageForMe =
+    snapshot.crewPages.find(
+      (pg) =>
+        (!pg.targetOperatorId || pg.targetOperatorId === currentOperator?.id) &&
+        (!myDisplayName || !pg.confirmedBy.includes(myDisplayName)) &&
+        pg.confirmedBy.length === 0,
+    ) ?? null;
+
+  const lastVibratedIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (pendingPageForMe?.urgent && pendingPageForMe.id !== lastVibratedIdRef.current) {
+      lastVibratedIdRef.current = pendingPageForMe.id;
+      try {
+        navigator.vibrate?.([220, 100, 220]);
+      } catch {
+        // Ignore on unsupported devices
+      }
+    }
+  }, [pendingPageForMe]);
 
   const timerTone =
     metrics?.alertLevel === 'overtime'
@@ -500,6 +535,22 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
             {foldRightTab === 'audio' && (
               <>
                 <div className="studio-card rounded-3xl p-4">
+                  <ConsoleMirrorWidget
+                    state={snapshot.consoleMirror}
+                    canOperate={canOperateAudio}
+                    onSetModel={(model) => onConsoleCommand({ action: 'set_model', model })}
+                    onSetFader={(ch, faderDb) =>
+                      onConsoleCommand({ action: 'set_fader', ch, faderDb })
+                    }
+                    onToggleMute={(ch) => onConsoleCommand({ action: 'toggle_mute', ch })}
+                    onToggleSolo={(ch) => onConsoleCommand({ action: 'toggle_solo', ch })}
+                    onToggleAutomixHold={() => onConsoleCommand({ action: 'toggle_automix_hold' })}
+                    onPushPcoNames={() =>
+                      onConsoleCommand({ action: 'push_pco_names', roomId: selectedRoomId })
+                    }
+                  />
+                </div>
+                <div className="studio-card rounded-3xl p-4">
                   <SplMeterWidget
                     meters={audioMeters}
                     routes={snapshot.audioRoutes}
@@ -569,6 +620,30 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
                     onToggleAutoTrack={(enabled) =>
                       onShowCommand({ target: 'propresenter', action: 'toggle_autotrack', enabled })
                     }
+                    onClearLayer={(layer) =>
+                      onShowCommand({
+                        target: 'propresenter',
+                        action: layer,
+                        roomId: selectedRoomId,
+                      })
+                    }
+                  />
+                </div>
+                <div className="studio-card rounded-3xl p-4">
+                  <TapLinkSignageWidget
+                    roomId={selectedRoomId}
+                    tapLink={snapshot.tapLink}
+                    childCall={snapshot.childCallByRoom[selectedRoomId] ?? null}
+                    timingHistory={snapshot.serviceTimingHistory}
+                    isAdmin={isAdmin}
+                    canOperateShow={canOperateShow}
+                    onSetChildCall={(rid, code, note) =>
+                      onTapLinkCommand({ action: 'child_call_set', roomId: rid, code, note })
+                    }
+                    onClearChildCall={(rid) =>
+                      onTapLinkCommand({ action: 'child_call_clear', roomId: rid })
+                    }
+                    onSaveTapLink={onSaveTapLink}
                   />
                 </div>
                 <div className="studio-card rounded-3xl p-4">
@@ -602,6 +677,24 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
 
             {foldRightTab === 'ops' && (
               <>
+                <div className="studio-card rounded-3xl p-4">
+                  <CrewPagingWidget
+                    operators={snapshot.operators}
+                    pages={snapshot.crewPages}
+                    presence={snapshot.crewPresence}
+                    currentOperator={currentOperator}
+                    canOperate={canOperateShow || canOperateAudio}
+                    onSendPage={(targetOperatorId, message, urgent) =>
+                      onCrewCommand({ action: 'send_page', targetOperatorId, message, urgent })
+                    }
+                    onConfirmPage={(pageId) =>
+                      onCrewCommand({ action: 'confirm_page', pageId })
+                    }
+                    onSetCheckIn={(checkedIn) =>
+                      onCrewCommand({ action: 'check_in', checkedIn })
+                    }
+                  />
+                </div>
                 <div className="studio-card rounded-3xl p-4">
                   <ServiceChecklistWidget
                     room={room}
@@ -736,6 +829,29 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {/* Incoming Targeted Crew Page Alert */}
+        {pendingPageForMe && (
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-cyan-400/60 bg-cyan-950/70 px-3.5 py-2.5 text-xs text-cyan-50 shadow-[0_0_24px_rgba(34,211,238,0.2)]">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase text-cyan-300">
+                <Bell className="h-3.5 w-3.5" />
+                PAGE FROM {pendingPageForMe.senderName}
+              </div>
+              <div className="mt-0.5 font-semibold">{pendingPageForMe.message}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onCrewCommand({ action: 'confirm_page', pageId: pendingPageForMe.id })
+              }
+              className="touch-chip flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl bg-emerald-500/25 px-3 font-bold text-emerald-100 ring-1 ring-emerald-400/50"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Confirm
+            </button>
           </div>
         )}
 
@@ -953,6 +1069,22 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
         {tab === 'audio' && (
           <>
             <div className="studio-card rounded-3xl p-4">
+              <ConsoleMirrorWidget
+                state={snapshot.consoleMirror}
+                canOperate={canOperateAudio}
+                onSetModel={(model) => onConsoleCommand({ action: 'set_model', model })}
+                onSetFader={(ch, faderDb) =>
+                  onConsoleCommand({ action: 'set_fader', ch, faderDb })
+                }
+                onToggleMute={(ch) => onConsoleCommand({ action: 'toggle_mute', ch })}
+                onToggleSolo={(ch) => onConsoleCommand({ action: 'toggle_solo', ch })}
+                onToggleAutomixHold={() => onConsoleCommand({ action: 'toggle_automix_hold' })}
+                onPushPcoNames={() =>
+                  onConsoleCommand({ action: 'push_pco_names', roomId: selectedRoomId })
+                }
+              />
+            </div>
+            <div className="studio-card rounded-3xl p-4">
               <SplMeterWidget
                 meters={audioMeters}
                 routes={snapshot.audioRoutes}
@@ -1025,6 +1157,30 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
                 onToggleAutoTrack={(enabled) =>
                   onShowCommand({ target: 'propresenter', action: 'toggle_autotrack', enabled })
                 }
+                onClearLayer={(layer) =>
+                  onShowCommand({
+                    target: 'propresenter',
+                    action: layer,
+                    roomId: selectedRoomId,
+                  })
+                }
+              />
+            </div>
+            <div className="studio-card rounded-3xl p-4">
+              <TapLinkSignageWidget
+                roomId={selectedRoomId}
+                tapLink={snapshot.tapLink}
+                childCall={snapshot.childCallByRoom[selectedRoomId] ?? null}
+                timingHistory={snapshot.serviceTimingHistory}
+                isAdmin={isAdmin}
+                canOperateShow={canOperateShow}
+                onSetChildCall={(rid, code, note) =>
+                  onTapLinkCommand({ action: 'child_call_set', roomId: rid, code, note })
+                }
+                onClearChildCall={(rid) =>
+                  onTapLinkCommand({ action: 'child_call_clear', roomId: rid })
+                }
+                onSaveTapLink={onSaveTapLink}
               />
             </div>
             <div className="studio-card rounded-3xl p-4">
@@ -1058,6 +1214,24 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
 
         {tab === 'ops' && (
           <>
+            <div className="studio-card rounded-3xl p-4">
+              <CrewPagingWidget
+                operators={snapshot.operators}
+                pages={snapshot.crewPages}
+                presence={snapshot.crewPresence}
+                currentOperator={currentOperator}
+                canOperate={canOperateShow || canOperateAudio}
+                onSendPage={(targetOperatorId, message, urgent) =>
+                  onCrewCommand({ action: 'send_page', targetOperatorId, message, urgent })
+                }
+                onConfirmPage={(pageId) =>
+                  onCrewCommand({ action: 'confirm_page', pageId })
+                }
+                onSetCheckIn={(checkedIn) =>
+                  onCrewCommand({ action: 'check_in', checkedIn })
+                }
+              />
+            </div>
             <div className="studio-card rounded-3xl p-4">
               <ServiceChecklistWidget
                 room={room}
@@ -1117,9 +1291,14 @@ export const MobileAdaptiveShell = memo(function MobileAdaptiveShell({
       >
         {[
           { id: 'cues' as const, label: 'Cues', icon: Clock, badge: Boolean(stageMsg?.text) },
-          { id: 'audio' as const, label: 'Audio', icon: Activity, badge: false },
-          { id: 'show' as const, label: 'Show', icon: Sliders, badge: false },
-          { id: 'ops' as const, label: 'Ready', icon: CheckSquare, badge: pendingChecklist > 0 },
+          { id: 'audio' as const, label: 'Desk', icon: Activity, badge: false },
+          { id: 'show' as const, label: 'Director', icon: Sliders, badge: false },
+          {
+            id: 'ops' as const,
+            label: 'Crew',
+            icon: CheckSquare,
+            badge: pendingChecklist > 0 || Boolean(pendingPageForMe),
+          },
           { id: 'feeds' as const, label: 'Video', icon: Tv, badge: false },
         ].map(({ id, label, icon: Icon, badge }) => {
           const active = tab === id;

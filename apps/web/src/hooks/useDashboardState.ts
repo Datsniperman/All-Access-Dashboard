@@ -9,6 +9,7 @@ import type {
   RtaSmoothing,
   RtaSpectrumFrame,
   SystemSnapshot,
+  TapLinkRule,
   TimerAction,
   WidgetInstance,
   WsClientMessage,
@@ -451,6 +452,35 @@ export function useDashboardState() {
     [sendWs],
   );
 
+  const sendConsoleCommand = useCallback(
+    (payload: Extract<WsClientMessage, { type: 'console.command' }>['payload']) => {
+      sendWs({ type: 'console.command', payload });
+    },
+    [sendWs],
+  );
+
+  const sendCrewCommand = useCallback(
+    (payload: Extract<WsClientMessage, { type: 'crew.command' }>['payload']) => {
+      sendWs({ type: 'crew.command', payload });
+    },
+    [sendWs],
+  );
+
+  const sendTapLinkCommand = useCallback(
+    (payload: Extract<WsClientMessage, { type: 'taplink.command' }>['payload']) => {
+      sendWs({ type: 'taplink.command', payload });
+    },
+    [sendWs],
+  );
+
+  const saveTapLinkConfig = useCallback(async (defaultUrl: string, rules: TapLinkRule[]) => {
+    await apiJson('/api/taplink', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ defaultUrl, rules }),
+    });
+  }, []);
+
   const createPreset = useCallback(
     async (input: {
       name: string;
@@ -694,6 +724,10 @@ export function useDashboardState() {
     resetAudioLeq,
     setRtaSmoothing,
     sendShowCommand,
+    sendConsoleCommand,
+    sendCrewCommand,
+    sendTapLinkCommand,
+    saveTapLinkConfig,
     toggleChecklistItem,
     resetChecklist,
     addProductionNote,

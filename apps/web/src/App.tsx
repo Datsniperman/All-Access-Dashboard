@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  Bell,
   CheckCircle2,
   Clapperboard,
   Crown,
@@ -15,6 +16,7 @@ import {
   Megaphone,
   Minimize2,
   Monitor,
+  Nfc,
   Plus,
   Puzzle,
   Radio,
@@ -22,8 +24,10 @@ import {
   Server,
   Settings,
   ShieldAlert,
+  Sliders,
   Unlock,
   Upload,
+  Users,
   Wifi,
   WifiOff,
   X,
@@ -76,6 +80,30 @@ const StageMessageModal = lazy(() =>
 const SavePresetModal = lazy(() =>
   import('./components/SavePresetModal').then((m) => ({ default: m.SavePresetModal })),
 );
+const LaunchLoginView = lazy(() =>
+  import('./components/LaunchLoginView').then((m) => ({ default: m.LaunchLoginView })),
+);
+const ConsoleMirrorWidget = lazy(() =>
+  import('./components/widgets/ConsoleMirrorWidget').then((m) => ({
+    default: m.ConsoleMirrorWidget,
+  })),
+);
+const CrewPagingWidget = lazy(() =>
+  import('./components/widgets/CrewPagingWidget').then((m) => ({
+    default: m.CrewPagingWidget,
+  })),
+);
+const TapLinkSignageWidget = lazy(() =>
+  import('./components/widgets/TapLinkSignageWidget').then((m) => ({
+    default: m.TapLinkSignageWidget,
+  })),
+);
+const SplMeterWidget = lazy(() =>
+  import('./components/widgets/SplMeterWidget').then((m) => ({ default: m.SplMeterWidget })),
+);
+const RtaAnalyzerWidget = lazy(() =>
+  import('./components/widgets/RtaAnalyzerWidget').then((m) => ({ default: m.RtaAnalyzerWidget })),
+);
 
 const WIDGET_CATALOG: Array<{
   category: string;
@@ -102,6 +130,9 @@ const WIDGET_CATALOG: Array<{
   { category: 'Stage & Video', type: 'video-monitor', label: 'NDI / RTMP / Resi Video Feeds', description: 'Low-latency video feed status, bitrate, and NDI discovery.', defaultW: 6, defaultH: 5, roomScoped: false },
   { category: 'Broadcast & System', type: 'broadcast-metrics', label: 'YouTube, Facebook & Resi Metrics', description: 'Live concurrent viewers and Resi encoder buffer health.', defaultW: 6, defaultH: 5, roomScoped: false },
   { category: 'Broadcast & System', type: 'comms-transcript', label: 'ProdCom Live Comms Transcript', description: 'Scrolling headset transcription from ProdCom or ASIO STT.', defaultW: 6, defaultH: 5, roomScoped: false },
+  { category: 'Audio & Acoustics', type: 'console-mirror', label: 'Console Mirror (X32 / M32 / SQ / dLive)', description: 'Live desk faders, Automix Hold & PCO mic name push.', defaultW: 12, defaultH: 6, roomScoped: true },
+  { category: 'Operations', type: 'crew-paging', label: 'Crew Paging & On-Site Check-In', description: 'Page individual crew phones with read receipts & presence.', defaultW: 6, defaultH: 5, roomScoped: false },
+  { category: 'Stage & Video', type: 'taplink-signage', label: 'TapLink NFC, Child Call & Timing', description: 'Dynamic cue-following /go redirect, Child Call & planned vs actual logs.', defaultW: 6, defaultH: 5, roomScoped: true },
   { category: 'Broadcast & System', type: 'plugin-widget', label: 'Sandboxed Plugin Output', description: 'Displays live widgets from installed community plugins.', defaultW: 4, defaultH: 4, roomScoped: false },
   { category: 'Broadcast & System', type: 'system-status', label: 'System & LAN Displays', description: 'Server uptime, connected LAN screens, and display URLs.', defaultW: 4, defaultH: 5, roomScoped: false },
 ];
@@ -178,6 +209,10 @@ export function App() {
     resetAudioLeq,
     setRtaSmoothing,
     sendShowCommand,
+    sendConsoleCommand,
+    sendCrewCommand,
+    sendTapLinkCommand,
+    saveTapLinkConfig,
     toggleChecklistItem,
     resetChecklist,
     addProductionNote,
@@ -202,7 +237,9 @@ export function App() {
     };
   }, []);
 
-  const [viewMode, setViewMode] = useState<'console' | 'caller' | 'stage'>(initialQuery.mode);
+  const [viewMode, setViewMode] = useState<'console' | 'caller' | 'desk' | 'crew' | 'stage'>(
+    initialQuery.mode,
+  );
   const [urlParamsApplied, setUrlParamsApplied] = useState(false);
 
   const [perfSetting, setPerfSetting] = useState<PerfSetting>(() => {
@@ -452,11 +489,44 @@ export function App() {
     );
   }
 
+  if (!authChecked) {
+    return (
+      <div className="flex h-screen w-screen flex-col items-center justify-center gap-3 bg-[#06070a] font-mono text-xs text-cyan-300">
+        <Radio className="h-8 w-8 animate-pulse" />
+        <span>Verifying Station Credentials...</span>
+      </div>
+    );
+  }
+
+  // Force Login Gate on Launch of Website & Android Companion App
+  if (!currentOperator) {
+    return (
+      <Suspense fallback={<div className="h-screen w-screen bg-[#06070a]" />}>
+        <LaunchLoginView
+          snapshot={snapshot}
+          connectionState={connectionState}
+          onLogin={loginOperator}
+          onRegister={registerAccount}
+          onOpenHostModal={() => setShowHostModal(true)}
+        />
+        {showHostModal && (
+          <HostConnectModal
+            onConnected={() => {
+              setShowHostModal(false);
+              reconnectToHost();
+            }}
+            onClose={() => setShowHostModal(false)}
+          />
+        )}
+      </Suspense>
+    );
+  }
+
   if (!snapshot || !activePreset) {
     return (
-      <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 bg-[#05070c] p-4 text-center text-slate-300">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-sky-500/30 bg-sky-500/10">
-          <Radio className="h-7 w-7 animate-pulse text-sky-400" />
+      <div className="flex h-screen w-screen flex-col items-center justify-center gap-4 bg-[#06070a] p-4 text-center text-slate-300">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-cyan-500/30 bg-cyan-500/10">
+          <Radio className="h-7 w-7 animate-pulse text-cyan-400" />
         </div>
         <div className="font-mono text-sm tracking-wide">
           Connecting to All Access Core Server ({connectionState})...
@@ -467,7 +537,7 @@ export function App() {
         <button
           type="button"
           onClick={() => setShowHostModal(true)}
-          className="mt-1 flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+          className="mt-1 flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
         >
           <Server className="h-3.5 w-3.5" /> Search LAN / Change Host IP
         </button>
@@ -480,11 +550,20 @@ export function App() {
   const activeItems = snapshot.serviceItemsByRoom[selectedRoomId] ?? [];
   const activeChecklist = snapshot.checklistsByRoom[selectedRoomId] ?? [];
   const activeStageMessage = snapshot.stageMessagesByRoom[selectedRoomId] ?? null;
+  const activeChildCall = snapshot.childCallByRoom[selectedRoomId] ?? null;
   const scaleBadge = SCALE_BADGES[snapshot.orgSettings.scaleTier];
   const criticalAlerts = snapshot.alerts.filter((a) => a.severity === 'crit');
   const firstAlert = criticalAlerts[0] ?? snapshot.alerts[0] ?? null;
   const useAdaptiveMobile =
     viewport.isCompact || viewport.isFoldBook || viewport.isFlipFlex;
+
+  const myPendingPage =
+    snapshot.crewPages.find(
+      (pg) =>
+        (!pg.targetOperatorId || pg.targetOperatorId === currentOperator.id) &&
+        !pg.confirmedBy.includes(currentOperator.displayName) &&
+        pg.confirmedBy.length === 0,
+    ) ?? null;
 
   if (viewMode === 'stage' && !authGateRequired) {
     return (
@@ -495,6 +574,7 @@ export function App() {
             timer={activeTimer}
             items={activeItems}
             stageMessage={activeStageMessage}
+            childCall={activeChildCall}
             readOnly={initialQuery.readonly}
             onExitStageView={initialQuery.readonly ? undefined : () => setViewMode('console')}
           />
@@ -978,6 +1058,27 @@ export function App() {
           </div>
         )}
 
+        {!useAdaptiveMobile && myPendingPage && (
+          <div className="flex items-center justify-between border-b border-cyan-400/50 bg-cyan-950/60 px-4 py-2 text-xs text-cyan-100">
+            <div className="flex items-center gap-2">
+              <Bell className="h-4 w-4 text-cyan-300" />
+              <span className="font-mono text-[10px] font-bold uppercase text-cyan-300">
+                PAGE FROM {myPendingPage.senderName}:
+              </span>
+              <span className="font-semibold">{myPendingPage.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                sendCrewCommand({ action: 'confirm_page', pageId: myPendingPage.id })
+              }
+              className="rounded-lg bg-emerald-500/25 px-3 py-1 font-bold text-emerald-100 ring-1 ring-emerald-400/50 hover:bg-emerald-500/35"
+            >
+              Confirm Page
+            </button>
+          </div>
+        )}
+
         {toast && (
           <div
             className={`fixed bottom-4 right-4 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-xs shadow-2xl ${
@@ -997,86 +1098,185 @@ export function App() {
           </div>
         )}
 
-        <Suspense
-          fallback={
-            <div className="flex flex-1 items-center justify-center font-mono text-xs text-slate-500">
-              Loading studio surface...
-            </div>
-          }
-        >
-          {viewMode === 'caller' ? (
-            <ShowCallerView
-              room={activeRoom}
-              timer={activeTimer}
-              items={activeItems}
-              checklist={activeChecklist}
-              proPresenter={snapshot.proPresenter}
-              stageMessage={activeStageMessage}
-              alerts={snapshot.alerts}
-              canOperateShow={canOperateShow}
-              onTimerCommand={sendTimerCommand}
-              onProPresenterCommand={(action) =>
-                sendShowCommand({ target: 'propresenter', action, roomId: selectedRoomId })
-              }
-              onOpenStageMessage={() => setShowStageMessageModal(true)}
-              onQuickStageFlash={(rid, text, level) =>
-                sendStageMessage(rid, text, level, true, currentOperator?.displayName ?? 'TD')
-              }
-              onClearStageMessage={clearStageMessage}
-            />
-          ) : useAdaptiveMobile ? (
-            <MobileAdaptiveShell
-              viewport={viewport}
-              snapshot={snapshot}
-              audioMeters={audioMeters}
-              rtaSpectrum={rtaSpectrum}
-              selectedRoomId={selectedRoomId}
-              activePreset={activePreset}
-              currentOperator={currentOperator}
-              isAdmin={isAdmin}
-              canOperateShow={canOperateShow}
-              canOperateAudio={canOperateAudio}
-              onSelectRoom={setSelectedRoomId}
-              onSelectDashboard={(pid) => activatePreset(pid, false)}
-              onSetDefaultDashboard={async (pid) => {
-                await updateAccountPreferences({ defaultPresetId: pid });
-                setToast({ kind: 'info', message: 'Updated default login dashboard.' });
-              }}
-              onOpenSaveDashboard={() => setShowSavePresetModal(true)}
-              onOpenAuthModal={(tab) => openAuthPrompt(false, tab ?? 'login')}
-              onOpenHostModal={() => setShowHostModal(true)}
-              onOpenStageMode={() => setViewMode('stage')}
-              onTimerCommand={sendTimerCommand}
-              onClearStageMessage={clearStageMessage}
-              onOpenStageMessage={() => setShowStageMessageModal(true)}
-              onRefreshAudio={refreshAudioDevices}
-              onToggleAudioSimulation={toggleAudioSimulation}
-              onStartAudioCapture={startAudioCapture}
-              onStopAudioCapture={stopAudioCapture}
-              onResetLeq={resetAudioLeq}
-              onSaveAudioRoute={setAudioRoute}
-              onDeleteAudioRoute={deleteAudioRoute}
-              onChangeRtaSmoothing={setRtaSmoothing}
-              onShowCommand={sendShowCommand}
-              onToggleChecklist={toggleChecklistItem}
-              onResetChecklist={resetChecklist}
-              onAddNote={addProductionNote}
-              onUpdateNoteSeverity={updateNoteSeverity}
-            />
-          ) : (
-            <main className="flex-1 overflow-x-hidden">
-              <DashboardGrid
-                preset={activePreset}
+        <div className="flex min-h-0 flex-1">
+          {!useAdaptiveMobile && (
+            <aside className="studio-rail hidden w-16 shrink-0 flex-col items-center gap-2 p-2.5 md:flex xl:w-44 xl:items-stretch">
+              {(
+                [
+                  ['console', 'Console Grid', LayoutDashboard],
+                  ['caller', 'Director / Show', Clapperboard],
+                  ['desk', 'Console Mirror', Sliders],
+                  ['crew', 'Crew & TapLink', Users],
+                  ['stage', 'Stage Monitor', Monitor],
+                ] as const
+              ).map(([id, label, Icon]) => {
+                const active = viewMode === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setViewMode(id)}
+                    className={`flex min-h-[44px] items-center justify-center gap-2.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-all xl:justify-start ${
+                      active
+                        ? 'border-cyan-400/55 bg-cyan-500/15 text-cyan-100 shadow-[0_0_20px_rgba(34,211,238,0.12)]'
+                        : 'border-transparent text-slate-400 hover:border-white/10 hover:bg-white/[0.04] hover:text-slate-100'
+                    }`}
+                    title={label}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="hidden truncate xl:inline">{label}</span>
+                  </button>
+                );
+              })}
+
+              <div className="mt-auto hidden space-y-2 border-t border-white/[0.07] pt-3 xl:block">
+                <div className="font-mono text-[10px] uppercase text-slate-500">TapLink Active</div>
+                <div className="studio-inset rounded-xl p-2 text-[11px]">
+                  <div className="flex items-center gap-1 font-semibold text-cyan-200">
+                    <Nfc className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{snapshot.tapLink.activeLabel}</span>
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                    /go · {snapshot.tapLink.tapCount} taps
+                  </div>
+                </div>
+              </div>
+            </aside>
+          )}
+
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center font-mono text-xs text-slate-500">
+                Loading studio surface...
+              </div>
+            }
+          >
+            {viewMode === 'caller' ? (
+              <ShowCallerView
+                room={activeRoom}
+                timer={activeTimer}
+                items={activeItems}
+                checklist={activeChecklist}
+                proPresenter={snapshot.proPresenter}
+                stageMessage={activeStageMessage}
+                alerts={snapshot.alerts}
+                canOperateShow={canOperateShow}
+                onTimerCommand={sendTimerCommand}
+                onProPresenterCommand={(action) =>
+                  sendShowCommand({ target: 'propresenter', action, roomId: selectedRoomId })
+                }
+                onOpenStageMessage={() => setShowStageMessageModal(true)}
+                onQuickStageFlash={(rid, text, level) =>
+                  sendStageMessage(rid, text, level, true, currentOperator?.displayName ?? 'TD')
+                }
+                onClearStageMessage={clearStageMessage}
+              />
+            ) : viewMode === 'desk' && !useAdaptiveMobile ? (
+              <main className="flex-1 space-y-4 overflow-auto p-4">
+                <div className="studio-card rounded-2xl p-4">
+                  <ConsoleMirrorWidget
+                    state={snapshot.consoleMirror}
+                    canOperate={canOperateAudio}
+                    onSetModel={(model) => sendConsoleCommand({ action: 'set_model', model })}
+                    onSetFader={(ch, faderDb) =>
+                      sendConsoleCommand({ action: 'set_fader', ch, faderDb })
+                    }
+                    onToggleMute={(ch) => sendConsoleCommand({ action: 'toggle_mute', ch })}
+                    onToggleSolo={(ch) => sendConsoleCommand({ action: 'toggle_solo', ch })}
+                    onToggleAutomixHold={() =>
+                      sendConsoleCommand({ action: 'toggle_automix_hold' })
+                    }
+                    onPushPcoNames={() =>
+                      sendConsoleCommand({ action: 'push_pco_names', roomId: selectedRoomId })
+                    }
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                  <div className="studio-card rounded-2xl p-4">
+                    <SplMeterWidget
+                      meters={audioMeters}
+                      routes={snapshot.audioRoutes}
+                      smaart={snapshot.smaart}
+                      settings={{}}
+                      isAdmin={isAdmin}
+                      onUpdateSettings={() => {}}
+                      onSaveAudioRoute={setAudioRoute}
+                      onResetLeq={resetAudioLeq}
+                      onToggleSimulation={toggleAudioSimulation}
+                    />
+                  </div>
+                  <div className="studio-card rounded-2xl p-4 lg:col-span-2">
+                    <RtaAnalyzerWidget
+                      spectrum={rtaSpectrum}
+                      onChangeSmoothing={setRtaSmoothing}
+                      onToggleSimulation={toggleAudioSimulation}
+                    />
+                  </div>
+                </div>
+              </main>
+            ) : viewMode === 'crew' && !useAdaptiveMobile ? (
+              <main className="grid flex-1 grid-cols-1 gap-4 overflow-auto p-4 lg:grid-cols-2">
+                <div className="studio-card rounded-2xl p-4">
+                  <CrewPagingWidget
+                    operators={snapshot.operators}
+                    pages={snapshot.crewPages}
+                    presence={snapshot.crewPresence}
+                    currentOperator={currentOperator}
+                    canOperate={canOperateShow || canOperateAudio}
+                    onSendPage={(targetOperatorId, message, urgent) =>
+                      sendCrewCommand({ action: 'send_page', targetOperatorId, message, urgent })
+                    }
+                    onConfirmPage={(pageId) =>
+                      sendCrewCommand({ action: 'confirm_page', pageId })
+                    }
+                    onSetCheckIn={(checkedIn) =>
+                      sendCrewCommand({ action: 'check_in', checkedIn })
+                    }
+                  />
+                </div>
+                <div className="studio-card rounded-2xl p-4">
+                  <TapLinkSignageWidget
+                    roomId={selectedRoomId}
+                    tapLink={snapshot.tapLink}
+                    childCall={activeChildCall}
+                    timingHistory={snapshot.serviceTimingHistory}
+                    isAdmin={isAdmin}
+                    canOperateShow={canOperateShow}
+                    onSetChildCall={(rid, code, note) =>
+                      sendTapLinkCommand({ action: 'child_call_set', roomId: rid, code, note })
+                    }
+                    onClearChildCall={(rid) =>
+                      sendTapLinkCommand({ action: 'child_call_clear', roomId: rid })
+                    }
+                    onSaveTapLink={saveTapLinkConfig}
+                  />
+                </div>
+              </main>
+            ) : useAdaptiveMobile ? (
+              <MobileAdaptiveShell
+                viewport={viewport}
                 snapshot={snapshot}
                 audioMeters={audioMeters}
                 rtaSpectrum={rtaSpectrum}
                 selectedRoomId={selectedRoomId}
-                isAdmin={canEditCurrentPreset}
+                activePreset={activePreset}
+                currentOperator={currentOperator}
+                isAdmin={isAdmin}
                 canOperateShow={canOperateShow}
                 canOperateAudio={canOperateAudio}
                 onSelectRoom={setSelectedRoomId}
+                onSelectDashboard={(pid) => activatePreset(pid, false)}
+                onSetDefaultDashboard={async (pid) => {
+                  await updateAccountPreferences({ defaultPresetId: pid });
+                  setToast({ kind: 'info', message: 'Updated default login dashboard.' });
+                }}
+                onOpenSaveDashboard={() => setShowSavePresetModal(true)}
+                onOpenAuthModal={(tab) => openAuthPrompt(false, tab ?? 'login')}
+                onOpenHostModal={() => setShowHostModal(true)}
+                onOpenStageMode={() => setViewMode('stage')}
                 onTimerCommand={sendTimerCommand}
-                onSaveWidgets={(widgets) => saveLayout(activePreset.id, widgets)}
+                onClearStageMessage={clearStageMessage}
+                onOpenStageMessage={() => setShowStageMessageModal(true)}
                 onRefreshAudio={refreshAudioDevices}
                 onToggleAudioSimulation={toggleAudioSimulation}
                 onStartAudioCapture={startAudioCapture}
@@ -1086,16 +1286,54 @@ export function App() {
                 onDeleteAudioRoute={deleteAudioRoute}
                 onChangeRtaSmoothing={setRtaSmoothing}
                 onShowCommand={sendShowCommand}
-                onOpenStageMessage={() => setShowStageMessageModal(true)}
-                onClearStageMessage={clearStageMessage}
+                onConsoleCommand={sendConsoleCommand}
+                onCrewCommand={sendCrewCommand}
+                onTapLinkCommand={sendTapLinkCommand}
+                onSaveTapLink={saveTapLinkConfig}
                 onToggleChecklist={toggleChecklistItem}
                 onResetChecklist={resetChecklist}
                 onAddNote={addProductionNote}
                 onUpdateNoteSeverity={updateNoteSeverity}
               />
-            </main>
-          )}
-        </Suspense>
+            ) : (
+              <main className="flex-1 overflow-x-hidden">
+                <DashboardGrid
+                  preset={activePreset}
+                  snapshot={snapshot}
+                  audioMeters={audioMeters}
+                  rtaSpectrum={rtaSpectrum}
+                  selectedRoomId={selectedRoomId}
+                  currentOperator={currentOperator}
+                  isAdmin={canEditCurrentPreset}
+                  canOperateShow={canOperateShow}
+                  canOperateAudio={canOperateAudio}
+                  onSelectRoom={setSelectedRoomId}
+                  onTimerCommand={sendTimerCommand}
+                  onSaveWidgets={(widgets) => saveLayout(activePreset.id, widgets)}
+                  onRefreshAudio={refreshAudioDevices}
+                  onToggleAudioSimulation={toggleAudioSimulation}
+                  onStartAudioCapture={startAudioCapture}
+                  onStopAudioCapture={stopAudioCapture}
+                  onResetLeq={resetAudioLeq}
+                  onSaveAudioRoute={setAudioRoute}
+                  onDeleteAudioRoute={deleteAudioRoute}
+                  onChangeRtaSmoothing={setRtaSmoothing}
+                  onShowCommand={sendShowCommand}
+                  onConsoleCommand={sendConsoleCommand}
+                  onCrewCommand={sendCrewCommand}
+                  onTapLinkCommand={sendTapLinkCommand}
+                  onSaveTapLink={saveTapLinkConfig}
+                  onOpenStageMessage={() => setShowStageMessageModal(true)}
+                  onClearStageMessage={clearStageMessage}
+                  onToggleChecklist={toggleChecklistItem}
+                  onResetChecklist={resetChecklist}
+                  onAddNote={addProductionNote}
+                  onUpdateNoteSeverity={updateNoteSeverity}
+                />
+              </main>
+            )}
+          </Suspense>
+        </div>
 
         {showAddModal && canEditCurrentPreset && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
