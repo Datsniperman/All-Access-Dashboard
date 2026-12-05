@@ -790,3 +790,85 @@ test('DiscoveryBeacon responds to UDP probes and CoreServer exposes /api/discove
     await server.stop();
   }
 });
+
+test('Personal account signup, default dashboard preference, and personal saved dashboard CRUD respect RBAC', async () => {
+  const server = await createCoreServer({
+    port: 0,
+    host: '127.0.0.1',
+    dbPath: ':memory:',
+    workspaceRoot: path.resolve(process.cwd(), '..', '..'),
+  });
+  try {
+    const address = await server.start();
+
+    const regRes = await fetch(`${address}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'volunteer1', displayName: 'Camera Op 1', pin: '4567' }),
+    });
+    assert.equal(regRes.status, 200);
+    const regJson = (await regRes.json()) as {
+      token: string;
+      operator: { id: string; role: string; username: string };
+    };
+    assert.equal(regJson.operator.role, 'display');
+    assert.equal(regJson.operator.username, 'volunteer1');
+
+    // Non-admin still blocked from saving shared preset
+    const blockedShared = await fetch(`${address}/api/presets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': regJson.token },
+      body: JSON.stringify({ name: 'Shared Hack', role: 'custom', description: 'Nope', widgets: [] }),
+    });
+    assert.equal(blockedShared.status, 403);
+
+    // Personal saved dashboard succeeds
+    const personalRes = await fetch(`${address}/api/presets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': regJson.token },
+      body: JSON.stringify({
+        name: 'My Fold Stage View',
+        role: 'personal',
+        description: 'Mobile confidence setup',
+        personal: true,
+        widgets: [],
+      }),
+    });
+    assert.equal(personalRes.status, 200);
+    const created = (await personalRes.json()) as { id: string; ownerId: string };
+    assert.equal(created.ownerId, regJson.operator.id);
+
+    // Save default dashboard preference for user login
+    const prefRes = await fetch(`${address}/api/auth/me/preferences`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': regJson.token },
+      body: JSON.stringify({ defaultPresetId: created.id }),
+    });
+    assert.equal(prefRes.status, 200);
+    const prefJson = (await prefRes.json()) as { operator: { defaultPresetId: string } };
+    assert.equal(prefJson.operator.defaultPresetId, created.id);
+
+    // Non-admin cannot delete system default preset
+    const blockedDel = await fetch(`${address}/api/presets/preset-foh-audio`, {
+      method: 'DELETE',
+      headers: { 'x-operator-token': regJson.token },
+    });
+    assert.equal(blockedDel.status, 403);
+
+    // Can rename and delete own personal dashboard
+    const renameRes = await fetch(`${address}/api/presets/${created.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'x-operator-token': regJson.token },
+      body: JSON.stringify({ name: 'My Renamed Fold View' }),
+    });
+    assert.equal(renameRes.status, 200);
+
+    const delRes = await fetch(`${address}/api/presets/${created.id}`, {
+      method: 'DELETE',
+      headers: { 'x-operator-token': regJson.token },
+    });
+    assert.equal(delRes.status, 200);
+  } finally {
+    await server.stop();
+  }
+});

@@ -7,6 +7,7 @@ export interface OperatorAccount {
   displayName: string;
   role: OperatorRole;
   campusScope: string;
+  defaultPresetId?: string | null;
   createdAt: number;
   lastLoginAt: number | null;
 }
@@ -170,6 +171,8 @@ export interface DashboardPreset {
   isLocked: boolean;
   isDefault: boolean;
   roomScope: 'single' | 'all';
+  ownerId?: string | null;
+  ownerName?: string | null;
   widgets: WidgetInstance[];
   createdAt: number;
   updatedAt: number;

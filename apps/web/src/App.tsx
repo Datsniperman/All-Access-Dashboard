@@ -153,7 +153,10 @@ export function App() {
     isAdmin,
     canOperateShow,
     canOperateAudio,
+    localPresetId,
     loginOperator,
+    registerAccount,
+    updateAccountPreferences,
     logoutOperator,
     changeOwnPin,
     lastError,
@@ -165,6 +168,7 @@ export function App() {
     saveLayout,
     togglePresetLock,
     createPreset,
+    deletePreset,
     refreshAudioDevices,
     setAudioRoute,
     deleteAudioRoute,
@@ -213,6 +217,7 @@ export function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<'login' | 'register' | 'dashboards' | 'change_pin'>('login');
   const [showHostModal, setShowHostModal] = useState(false);
   const [authPreferAdmin, setAuthPreferAdmin] = useState(false);
   const [showStageMessageModal, setShowStageMessageModal] = useState(false);
@@ -255,8 +260,20 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const preferredPresetId =
+    (localPresetId && snapshot?.presets.some((p) => p.id === localPresetId) ? localPresetId : null) ??
+    (currentOperator?.defaultPresetId &&
+    snapshot?.presets.some((p) => p.id === currentOperator.defaultPresetId)
+      ? currentOperator.defaultPresetId
+      : null) ??
+    snapshot?.activePresetId;
+
   const activePreset =
-    snapshot?.presets.find((p) => p.id === snapshot.activePresetId) ?? snapshot?.presets[0];
+    snapshot?.presets.find((p) => p.id === preferredPresetId) ?? snapshot?.presets[0];
+
+  const canEditCurrentPreset = Boolean(
+    isAdmin || (currentOperator && activePreset?.ownerId && activePreset.ownerId === currentOperator.id),
+  );
 
   const authGateRequired = Boolean(
     authChecked &&
@@ -312,8 +329,12 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [anyModalOpen, viewMode, snapshot, canOperateShow, selectedRoomId, sendTimerCommand]);
 
-  const openAuthPrompt = (preferAdmin = false) => {
+  const openAuthPrompt = (
+    preferAdmin = false,
+    tab: 'login' | 'register' | 'dashboards' | 'change_pin' = 'login',
+  ) => {
     setAuthPreferAdmin(preferAdmin);
+    setAuthModalTab(tab);
     setShowAuthModal(true);
   };
 
@@ -343,7 +364,7 @@ export function App() {
   };
 
   const handleAddWidget = (item: (typeof WIDGET_CATALOG)[number]) => {
-    if (!isAdmin) {
+    if (!canEditCurrentPreset) {
       openAuthPrompt(true);
       return;
     }
@@ -573,7 +594,7 @@ export function App() {
               ) : null}
             </div>
 
-            {!viewport.isCoverScreen && (
+            {!viewport.isCoverScreen && !useAdaptiveMobile && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <div className="flex rounded-xl border border-white/[0.08] bg-black/40 p-0.5 text-[11px]">
                   <button
@@ -713,6 +734,36 @@ export function App() {
                 )}
               </div>
             )}
+          {!viewport.isCoverScreen && useAdaptiveMobile && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openAuthPrompt(false, currentOperator ? 'dashboards' : 'login')}
+                className={`touch-chip flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold ${
+                  isAdmin
+                    ? 'border-amber-400/45 bg-amber-500/15 text-amber-100'
+                    : currentOperator
+                      ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100'
+                      : 'border-white/15 bg-white/[0.06] text-slate-200'
+                }`}
+              >
+                {isAdmin ? (
+                  <Crown className="h-3.5 w-3.5 text-amber-300" />
+                ) : (
+                  <KeyRound className="h-3.5 w-3.5 text-sky-300" />
+                )}
+                <span>{currentOperator ? currentOperator.username : 'Login'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={cyclePerfSetting}
+                className="touch-chip flex min-h-[38px] items-center justify-center rounded-full border border-white/10 bg-white/[0.05] px-2.5 text-emerald-300"
+                title="Cycle hardware optimization profile (Auto / High / Low-Power)"
+              >
+                <Gauge className="h-4 w-4" />
+              </button>
+            </div>
+          )}
           </div>
 
           {/* Desktop/Tablet Command Sub-Bar (hidden on phone/cover screens for max canvas space) */}
@@ -721,15 +772,24 @@ export function App() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <select
                   value={activePreset.id}
-                  onChange={(e) => activatePreset(e.target.value)}
+                  onChange={(e) => activatePreset(e.target.value, isAdmin)}
                   className="studio-input px-2.5 py-1 text-xs font-semibold text-sky-200"
                 >
                   {snapshot.presets.map((p) => (
                     <option key={p.id} value={p.id}>
-                      Preset: {p.name}
+                      {p.ownerId ? '★ Personal: ' : 'Team: '}
+                      {p.name}
                     </option>
                   ))}
                 </select>
+
+                <button
+                  type="button"
+                  onClick={() => openAuthPrompt(false, 'dashboards')}
+                  className="flex items-center gap-1 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/20"
+                >
+                  <LayoutDashboard className="h-3.5 w-3.5" /> Saved Views
+                </button>
 
                 <button
                   type="button"
@@ -757,25 +817,30 @@ export function App() {
                   )}
                 </button>
 
+                {currentOperator && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSavePresetModal(true)}
+                    className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs text-slate-200 hover:bg-white/[0.08]"
+                    title="Save current layout as a Saved Dashboard"
+                  >
+                    <Save className="h-3.5 w-3.5 text-sky-300" /> Save Dashboard
+                  </button>
+                )}
+
+                {canEditCurrentPreset && (
+                  <button
+                    type="button"
+                    disabled={activePreset.isLocked}
+                    onClick={() => setShowAddModal(true)}
+                    className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add Widget
+                  </button>
+                )}
+
                 {isAdmin && (
                   <>
-                    <button
-                      type="button"
-                      disabled={activePreset.isLocked}
-                      onClick={() => setShowAddModal(true)}
-                      className="flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Add Widget
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setShowSavePresetModal(true)}
-                      className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-300 hover:bg-white/[0.08]"
-                      title="Save layout as preset (Admin)"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                    </button>
 
                     <button
                       type="button"
@@ -966,10 +1031,21 @@ export function App() {
               audioMeters={audioMeters}
               rtaSpectrum={rtaSpectrum}
               selectedRoomId={selectedRoomId}
+              activePreset={activePreset}
+              currentOperator={currentOperator}
               isAdmin={isAdmin}
               canOperateShow={canOperateShow}
               canOperateAudio={canOperateAudio}
               onSelectRoom={setSelectedRoomId}
+              onSelectDashboard={(pid) => activatePreset(pid, false)}
+              onSetDefaultDashboard={async (pid) => {
+                await updateAccountPreferences({ defaultPresetId: pid });
+                setToast({ kind: 'info', message: 'Updated default login dashboard.' });
+              }}
+              onOpenSaveDashboard={() => setShowSavePresetModal(true)}
+              onOpenAuthModal={(tab) => openAuthPrompt(false, tab ?? 'login')}
+              onOpenHostModal={() => setShowHostModal(true)}
+              onOpenStageMode={() => setViewMode('stage')}
               onTimerCommand={sendTimerCommand}
               onClearStageMessage={clearStageMessage}
               onOpenStageMessage={() => setShowStageMessageModal(true)}
@@ -995,7 +1071,7 @@ export function App() {
                 audioMeters={audioMeters}
                 rtaSpectrum={rtaSpectrum}
                 selectedRoomId={selectedRoomId}
-                isAdmin={isAdmin}
+                isAdmin={canEditCurrentPreset}
                 canOperateShow={canOperateShow}
                 canOperateAudio={canOperateAudio}
                 onSelectRoom={setSelectedRoomId}
@@ -1021,7 +1097,7 @@ export function App() {
           )}
         </Suspense>
 
-        {showAddModal && isAdmin && (
+        {showAddModal && canEditCurrentPreset && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
             <div className="studio-card flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl p-5">
               <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
@@ -1130,19 +1206,29 @@ export function App() {
             />
           )}
 
-          {showSavePresetModal && isAdmin && (
+          {showSavePresetModal && currentOperator && (
             <SavePresetModal
               defaultName={`${activePreset.name} Copy`}
-              onConfirm={async (name) => {
+              isAdmin={isAdmin}
+              onConfirm={async ({ name, personal, setAsDefault }) => {
                 const res = await createPreset({
                   name,
-                  role: activePreset.role,
-                  description: activePreset.description,
+                  role: personal ? 'personal' : activePreset.role,
+                  description: personal
+                    ? `Saved by ${currentOperator.displayName}`
+                    : activePreset.description,
                   roomScope: activePreset.roomScope,
+                  personal,
                   widgets: activePreset.widgets,
                 });
                 if (res) {
-                  setToast({ kind: 'info', message: `Saved new preset "${name}".` });
+                  if (setAsDefault) {
+                    await updateAccountPreferences({ defaultPresetId: res.id });
+                  }
+                  setToast({
+                    kind: 'info',
+                    message: `Saved ${personal ? 'personal' : 'shared'} dashboard "${name}".`,
+                  });
                 }
               }}
               onClose={() => setShowSavePresetModal(false)}
@@ -1152,11 +1238,35 @@ export function App() {
           {(authGateRequired || showAuthModal) && (
             <OperatorAuthModal
               operators={snapshot.operators}
+              presets={snapshot.presets}
+              activePresetId={activePreset.id}
               required={authGateRequired}
               currentOperator={currentOperator}
               preferAdmin={authPreferAdmin}
+              initialTab={authModalTab}
               onLogin={loginOperator}
+              onRegister={registerAccount}
+              onLogout={logoutOperator}
               onChangePin={changeOwnPin}
+              onSelectDashboard={(pid, syncGlobally) => activatePreset(pid, Boolean(syncGlobally))}
+              onSetDefaultDashboard={async (pid) => {
+                await updateAccountPreferences({ defaultPresetId: pid });
+                setToast({ kind: 'info', message: 'Set default dashboard for your next sign-in.' });
+              }}
+              onSaveCurrentAsPersonal={async (name) => {
+                const res = await createPreset({
+                  name,
+                  role: 'personal',
+                  description: `Saved by ${currentOperator?.displayName ?? 'Operator'}`,
+                  roomScope: activePreset.roomScope,
+                  personal: true,
+                  widgets: activePreset.widgets,
+                });
+                if (res) {
+                  await updateAccountPreferences({ defaultPresetId: res.id });
+                }
+              }}
+              onDeleteDashboard={deletePreset}
               onClose={
                 authGateRequired
                   ? undefined

@@ -548,7 +548,10 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       }
 
       case 'preset.save_layout': {
-        if (!isWsAdmin(ws)) break;
+        const actor = wsActorMap.get(ws) ?? null;
+        const targetPreset = presetStore.getPresetById(msg.payload.presetId);
+        const canEditPersonal = Boolean(actor && targetPreset?.ownerId && targetPreset.ownerId === actor.id);
+        if (!canEditPersonal && !isWsAdmin(ws)) break;
         const presets = presetStore.saveLayout(msg.payload.presetId, msg.payload.widgets);
         broadcast({
           type: 'preset.updated',
@@ -732,26 +735,85 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
       role: string;
       description: string;
       roomScope?: 'single' | 'all';
+      personal?: boolean;
       widgets: DashboardPreset['widgets'];
     };
   }>('/api/presets', async (request, reply) => {
-    const admin = requireAdmin(request, reply);
-    if (!admin) return;
-    const created = presetStore.createOrImportPreset(request.body);
-    const activePresetId = presetStore.activatePreset(created.id);
+    const isPersonal = Boolean(request.body.personal);
+    let actor: OperatorAccount | null = null;
+    if (isPersonal) {
+      actor = resolveActor(request);
+      if (!actor) {
+        return reply.code(401).send({ error: 'Sign in required to save a personal dashboard' });
+      }
+    } else {
+      actor = requireAdmin(request, reply);
+      if (!actor) return;
+    }
+
+    const created = presetStore.createOrImportPreset({
+      ...request.body,
+      ownerId: isPersonal ? actor.id : null,
+      ownerName: isPersonal ? actor.displayName : null,
+    });
+    const activePresetId = isPersonal
+      ? presetStore.getActivePresetId()
+      : presetStore.activatePreset(created.id);
     const presets = presetStore.listPresets();
-    recordAudit(admin, 'preset.create', created.id, `Created preset "${created.name}"`);
+    recordAudit(
+      actor,
+      'preset.create',
+      created.id,
+      `Created ${isPersonal ? 'personal' : 'shared'} dashboard "${created.name}"`,
+    );
     broadcast({ type: 'preset.updated', ts: Date.now(), payload: { presets, activePresetId } });
     return created;
   });
 
+  app.put<{
+    Params: { id: string };
+    Body: { name?: string; description?: string; widgets?: DashboardPreset['widgets'] };
+  }>('/api/presets/:id', async (request, reply) => {
+    const actor = resolveActor(request);
+    if (!actor) {
+      return reply.code(401).send({ error: 'Sign in required to edit a saved dashboard' });
+    }
+    const existing = presetStore.getPresetById(request.params.id);
+    if (!existing) {
+      return reply.code(404).send({ error: 'Dashboard preset not found' });
+    }
+    if (actor.role !== 'admin' && existing.ownerId !== actor.id) {
+      return reply.code(403).send({ error: 'Admin or dashboard owner required' });
+    }
+    try {
+      const presets = presetStore.updatePresetMeta(request.params.id, request.body);
+      const activePresetId = presetStore.getActivePresetId();
+      recordAudit(actor, 'preset.update', request.params.id, `Updated dashboard "${existing.name}"`);
+      broadcast({ type: 'preset.updated', ts: Date.now(), payload: { presets, activePresetId } });
+      return { presets, activePresetId };
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to update dashboard',
+      });
+    }
+  });
+
   app.delete<{ Params: { id: string } }>('/api/presets/:id', async (request, reply) => {
-    const admin = requireAdmin(request, reply);
-    if (!admin) return;
+    const actor = resolveActor(request);
+    if (!actor) {
+      return reply.code(401).send({ error: 'Sign in required' });
+    }
+    const existing = presetStore.getPresetById(request.params.id);
+    if (!existing) {
+      return reply.code(404).send({ error: 'Dashboard preset not found' });
+    }
+    if (actor.role !== 'admin' && existing.ownerId !== actor.id) {
+      return reply.code(403).send({ error: 'Admin account required to delete shared presets' });
+    }
     try {
       const presets = presetStore.deletePreset(request.params.id);
       const activePresetId = presetStore.getActivePresetId();
-      recordAudit(admin, 'preset.delete', request.params.id, `Deleted preset ${request.params.id}`);
+      recordAudit(actor, 'preset.delete', request.params.id, `Deleted preset ${request.params.id}`);
       broadcast({ type: 'preset.updated', ts: Date.now(), payload: { presets, activePresetId } });
       return { presets, activePresetId };
     } catch (err) {
@@ -822,6 +884,57 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
         `Signed in (${res.operator.role})`,
       );
       return res;
+    },
+  );
+
+  app.post<{
+    Body: { username: string; displayName: string; pin: string; defaultPresetId?: string | null };
+  }>('/api/auth/register', async (request, reply) => {
+    try {
+      const res = authStore.registerPersonalAccount({
+        username: request.body.username ?? '',
+        displayName: request.body.displayName ?? '',
+        pin: request.body.pin ?? '',
+        defaultPresetId: request.body.defaultPresetId ?? null,
+      });
+      recordAudit(res.operator, 'auth.register', res.operator.username, 'Registered personal account');
+      broadcast({
+        type: 'settings.updated',
+        ts: Date.now(),
+        payload: {
+          setupCompleted: settingsStore.isSetupCompleted(),
+          orgSettings: authStore.getOrgSettings(),
+          operators: authStore.listOperators(),
+          integrationConfigs: settingsStore.listIntegrations(),
+        },
+      });
+      return res;
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : 'Failed to register account',
+      });
+    }
+  });
+
+  app.put<{ Body: { defaultPresetId?: string | null; displayName?: string } }>(
+    '/api/auth/me/preferences',
+    async (request, reply) => {
+      const actor = resolveActor(request);
+      if (!actor) {
+        return reply.code(401).send({ error: 'Sign in required to save preferences' });
+      }
+      const updated = authStore.updatePreferences(actor.id, request.body);
+      broadcast({
+        type: 'settings.updated',
+        ts: Date.now(),
+        payload: {
+          setupCompleted: settingsStore.isSetupCompleted(),
+          orgSettings: authStore.getOrgSettings(),
+          operators: authStore.listOperators(),
+          integrationConfigs: settingsStore.listIntegrations(),
+        },
+      });
+      return { operator: updated };
     },
   );
 

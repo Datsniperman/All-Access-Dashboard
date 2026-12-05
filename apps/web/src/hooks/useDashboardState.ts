@@ -59,6 +59,13 @@ export function useDashboardState() {
   });
   const [currentOperator, setCurrentOperator] = useState<OperatorAccount | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [localPresetId, setLocalPresetId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('all_access_local_preset');
+    } catch {
+      return null;
+    }
+  });
   const [lastError, setLastError] = useState<string | null>(null);
   const [hostEpoch, setHostEpoch] = useState(0);
 
@@ -79,6 +86,9 @@ export function useDashboardState() {
       if (res.ok) {
         const data = (await res.json()) as { operator: OperatorAccount | null };
         setCurrentOperator(data.operator);
+        if (data.operator?.defaultPresetId) {
+          setLocalPresetId((prev) => prev ?? data.operator?.defaultPresetId ?? null);
+        }
       }
     } catch {
       // Ignore network glitch
@@ -329,14 +339,30 @@ export function useDashboardState() {
   );
 
   const activatePreset = useCallback(
-    (presetId: string) => sendWs({ type: 'preset.activate', payload: { presetId } }),
+    (presetId: string, syncGlobally = false) => {
+      setLocalPresetId(presetId);
+      try {
+        window.localStorage.setItem('all_access_local_preset', presetId);
+      } catch {
+        // Ignore
+      }
+      if (syncGlobally) {
+        sendWs({ type: 'preset.activate', payload: { presetId } });
+      }
+    },
     [sendWs],
   );
 
   const saveLayout = useCallback(
     (presetId: string, widgets: WidgetInstance[]) => {
-      if (currentOperatorRef.current?.role !== 'admin') {
-        setLastError('Admin sign-in required to modify dashboard layout.');
+      const targetPreset = snapshot?.presets.find((p) => p.id === presetId);
+      const isPersonalOwner = Boolean(
+        currentOperatorRef.current &&
+          targetPreset?.ownerId &&
+          targetPreset.ownerId === currentOperatorRef.current.id,
+      );
+      if (currentOperatorRef.current?.role !== 'admin' && !isPersonalOwner) {
+        setLastError('Admin sign-in or personal dashboard ownership required to modify layout.');
         return;
       }
       setSnapshot((prev) =>
@@ -349,7 +375,7 @@ export function useDashboardState() {
       );
       sendWs({ type: 'preset.save_layout', payload: { presetId, widgets } });
     },
-    [sendWs],
+    [sendWs, snapshot],
   );
 
   const togglePresetLock = useCallback(
@@ -431,14 +457,22 @@ export function useDashboardState() {
       role: string;
       description: string;
       roomScope?: 'single' | 'all';
+      personal?: boolean;
       widgets: WidgetInstance[];
     }): Promise<DashboardPreset | null> => {
       try {
-        return await apiJson<DashboardPreset>('/api/presets', {
+        const created = await apiJson<DashboardPreset>('/api/presets', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(input),
         });
+        setLocalPresetId(created.id);
+        try {
+          window.localStorage.setItem('all_access_local_preset', created.id);
+        } catch {
+          // Ignore
+        }
+        return created;
       } catch (err) {
         setLastError(err instanceof Error ? err.message : 'Failed to create preset');
         return null;
@@ -446,6 +480,27 @@ export function useDashboardState() {
     },
     [],
   );
+
+  const updatePreset = useCallback(
+    async (
+      id: string,
+      patch: { name?: string; description?: string; widgets?: WidgetInstance[] },
+    ) => {
+      await apiJson(`/api/presets/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+    },
+    [],
+  );
+
+  const deletePreset = useCallback(async (id: string) => {
+    await apiJson(`/api/presets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    setLocalPresetId((prev) => (prev === id ? null : prev));
+  }, []);
 
   const loginOperator = useCallback(
     async (username: string, pin: string) => {
@@ -456,16 +511,74 @@ export function useDashboardState() {
       });
       setAuthToken(data.token);
       setCurrentOperator(data.operator);
+      if (data.operator.defaultPresetId) {
+        setLocalPresetId(data.operator.defaultPresetId);
+        try {
+          window.localStorage.setItem('all_access_local_preset', data.operator.defaultPresetId);
+        } catch {
+          // Ignore
+        }
+      }
       sendWs({ type: 'client.auth', payload: { token: data.token } });
       return data.operator;
     },
     [sendWs],
   );
 
+  const registerAccount = useCallback(
+    async (input: {
+      username: string;
+      displayName: string;
+      pin: string;
+      defaultPresetId?: string | null;
+    }) => {
+      const data = await apiJson<{ token: string; operator: OperatorAccount }>(
+        '/api/auth/register',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        },
+      );
+      setAuthToken(data.token);
+      setCurrentOperator(data.operator);
+      if (data.operator.defaultPresetId) {
+        setLocalPresetId(data.operator.defaultPresetId);
+        try {
+          window.localStorage.setItem('all_access_local_preset', data.operator.defaultPresetId);
+        } catch {
+          // Ignore
+        }
+      }
+      sendWs({ type: 'client.auth', payload: { token: data.token } });
+      return data.operator;
+    },
+    [sendWs],
+  );
+
+  const updateAccountPreferences = useCallback(
+    async (patch: { defaultPresetId?: string | null; displayName?: string }) => {
+      const data = await apiJson<{ operator: OperatorAccount }>('/api/auth/me/preferences', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      setCurrentOperator(data.operator);
+      return data.operator;
+    },
+    [],
+  );
+
   const logoutOperator = useCallback(async () => {
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     clearAuthToken();
     setCurrentOperator(null);
+    setLocalPresetId(null);
+    try {
+      window.localStorage.removeItem('all_access_local_preset');
+    } catch {
+      // Ignore
+    }
     sendWs({ type: 'client.auth', payload: { token: null } });
   }, [sendWs]);
 
@@ -555,7 +668,10 @@ export function useDashboardState() {
     isAdmin,
     canOperateShow,
     canOperateAudio,
+    localPresetId,
     loginOperator,
+    registerAccount,
+    updateAccountPreferences,
     logoutOperator,
     changeOwnPin,
     lastError,
@@ -567,6 +683,8 @@ export function useDashboardState() {
     saveLayout,
     togglePresetLock,
     createPreset,
+    updatePreset,
+    deletePreset,
     refreshAudioDevices,
     setAudioRoute,
     deleteAudioRoute,

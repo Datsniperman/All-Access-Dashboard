@@ -13,9 +13,23 @@ interface OperatorRow {
   display_name: string;
   role: string;
   campus_scope: string;
+  default_preset_id?: string | null;
   pin_hash: string;
   created_at: number;
   last_login_at: number | null;
+}
+
+function mapOperatorRow(r: OperatorRow, lastLoginOverride?: number | null): OperatorAccount {
+  return {
+    id: r.id,
+    username: r.username,
+    displayName: r.display_name,
+    role: r.role as OperatorRole,
+    campusScope: r.campus_scope,
+    defaultPresetId: r.default_preset_id ?? null,
+    createdAt: r.created_at,
+    lastLoginAt: lastLoginOverride !== undefined ? lastLoginOverride : r.last_login_at,
+  };
 }
 
 interface SessionRow {
@@ -53,6 +67,7 @@ export class AuthStore {
         display_name TEXT NOT NULL,
         role TEXT NOT NULL,
         campus_scope TEXT NOT NULL DEFAULT 'all',
+        default_preset_id TEXT,
         pin_hash TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         last_login_at INTEGER
@@ -64,6 +79,11 @@ export class AuthStore {
         expires_at INTEGER NOT NULL
       );
     `);
+
+    const cols = this.db.prepare(`PRAGMA table_info(operators)`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'default_preset_id')) {
+      this.db.exec(`ALTER TABLE operators ADD COLUMN default_preset_id TEXT;`);
+    }
   }
 
   private seedDefaultsIfEmpty(): void {
@@ -73,13 +93,13 @@ export class AuthStore {
     if (cnt === 0) {
       const now = Date.now();
       const stmt = this.db.prepare(
-        `INSERT INTO operators (id, username, display_name, role, campus_scope, pin_hash, created_at, last_login_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+        `INSERT INTO operators (id, username, display_name, role, campus_scope, default_preset_id, pin_hash, created_at, last_login_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       );
-      stmt.run('op-admin', 'admin', 'Production Lead', 'admin', 'all', hashPin('1234'), now);
-      stmt.run('op-foh', 'foh', 'FOH Engineer', 'audio', 'all', hashPin('2222'), now);
-      stmt.run('op-td', 'td', 'Show Caller / TD', 'operator', 'all', hashPin('3333'), now);
-      stmt.run('op-stage', 'stage', 'Stage Display', 'display', 'all', hashPin('0000'), now);
+      stmt.run('op-admin', 'admin', 'Production Lead', 'admin', 'all', 'preset-multi-room-td', hashPin('1234'), now);
+      stmt.run('op-foh', 'foh', 'FOH Engineer', 'audio', 'all', 'preset-foh-audio', hashPin('2222'), now);
+      stmt.run('op-td', 'td', 'Show Caller / TD', 'operator', 'all', 'preset-multi-room-td', hashPin('3333'), now);
+      stmt.run('op-stage', 'stage', 'Stage Display', 'display', 'all', 'preset-portable-essential', hashPin('0000'), now);
     }
 
     const orgRow = this.db
@@ -129,15 +149,7 @@ export class AuthStore {
     const rows = this.db
       .prepare('SELECT * FROM operators ORDER BY created_at ASC')
       .all() as OperatorRow[];
-    return rows.map((r) => ({
-      id: r.id,
-      username: r.username,
-      displayName: r.display_name,
-      role: r.role as OperatorRole,
-      campusScope: r.campus_scope,
-      createdAt: r.created_at,
-      lastLoginAt: r.last_login_at,
-    }));
+    return rows.map((r) => mapOperatorRow(r));
   }
 
   createOrUpdateOperator(input: {
@@ -233,16 +245,87 @@ export class AuthStore {
 
     return {
       token,
+      operator: mapOperatorRow(row, now),
+    };
+  }
+
+  registerPersonalAccount(input: {
+    username: string;
+    displayName: string;
+    pin: string;
+    defaultPresetId?: string | null;
+  }): { token: string; operator: OperatorAccount } {
+    const cleanUser = input.username.trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+    if (cleanUser.length < 2) {
+      throw new Error('Username must be at least 2 characters (letters/numbers)');
+    }
+    const cleanPin = input.pin.trim();
+    if (cleanPin.length < 4) {
+      throw new Error('PIN must be at least 4 characters');
+    }
+    const dup = this.db
+      .prepare('SELECT id FROM operators WHERE username = ?')
+      .get(cleanUser) as { id: string } | undefined;
+    if (dup) {
+      throw new Error(`Username "@${cleanUser}" is already taken`);
+    }
+
+    const now = Date.now();
+    const id = `op-${now}-${Math.random().toString(36).slice(2, 6)}`;
+    const displayName = input.displayName.trim() || cleanUser;
+    const defaultPresetId = input.defaultPresetId ?? null;
+    this.db
+      .prepare(
+        `INSERT INTO operators (id, username, display_name, role, campus_scope, default_preset_id, pin_hash, created_at, last_login_at)
+         VALUES (?, ?, ?, 'display', 'all', ?, ?, ?, ?)`,
+      )
+      .run(id, cleanUser, displayName, defaultPresetId, hashPin(cleanPin), now, now);
+
+    const token = crypto.randomBytes(24).toString('hex');
+    const expiresAt = now + 30 * 24 * 60 * 60 * 1000;
+    this.db
+      .prepare('INSERT INTO operator_sessions (token, operator_id, expires_at) VALUES (?, ?, ?)')
+      .run(token, id, expiresAt);
+
+    return {
+      token,
       operator: {
-        id: row.id,
-        username: row.username,
-        displayName: row.display_name,
-        role: row.role as OperatorRole,
-        campusScope: row.campus_scope,
-        createdAt: row.created_at,
+        id,
+        username: cleanUser,
+        displayName,
+        role: 'display',
+        campusScope: 'all',
+        defaultPresetId,
+        createdAt: now,
         lastLoginAt: now,
       },
     };
+  }
+
+  updatePreferences(
+    operatorId: string,
+    patch: { defaultPresetId?: string | null; displayName?: string },
+  ): OperatorAccount {
+    const row = this.db
+      .prepare('SELECT * FROM operators WHERE id = ?')
+      .get(operatorId) as OperatorRow | undefined;
+    if (!row) throw new Error('Account not found');
+
+    const nextDisplay =
+      patch.displayName !== undefined && patch.displayName.trim()
+        ? patch.displayName.trim()
+        : row.display_name;
+    const nextPreset =
+      patch.defaultPresetId !== undefined ? patch.defaultPresetId : (row.default_preset_id ?? null);
+
+    this.db
+      .prepare('UPDATE operators SET display_name = ?, default_preset_id = ? WHERE id = ?')
+      .run(nextDisplay, nextPreset, operatorId);
+
+    const updated = this.db
+      .prepare('SELECT * FROM operators WHERE id = ?')
+      .get(operatorId) as OperatorRow;
+    return mapOperatorRow(updated);
   }
 
   getOperatorByToken(token: string | undefined): OperatorAccount | null {
@@ -259,15 +342,7 @@ export class AuthStore {
       .prepare('SELECT * FROM operators WHERE id = ?')
       .get(sess.operator_id) as OperatorRow | undefined;
     if (!row) return null;
-    return {
-      id: row.id,
-      username: row.username,
-      displayName: row.display_name,
-      role: row.role as OperatorRole,
-      campusScope: row.campus_scope,
-      createdAt: row.created_at,
-      lastLoginAt: row.last_login_at,
-    };
+    return mapOperatorRow(row);
   }
 
   logout(token: string): void {
