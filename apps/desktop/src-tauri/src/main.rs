@@ -48,6 +48,8 @@ fn find_core_server_entry() -> Option<(PathBuf, PathBuf)> {
                 candidates.push(d.join("apps").join("core-server"));
                 candidates.push(d.join("core-server"));
                 candidates.push(d.join("resources").join("core-server"));
+                candidates.push(d.join("Resources").join("core-server"));
+                candidates.push(d.join("Resources").join("apps").join("core-server"));
                 dir = d.parent();
             }
         }
@@ -62,18 +64,40 @@ fn find_core_server_entry() -> Option<(PathBuf, PathBuf)> {
     None
 }
 
+fn resolve_node_binary() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        for candidate in [
+            "/opt/homebrew/bin/node",
+            "/usr/local/bin/node",
+            "/usr/bin/node",
+        ] {
+            if Path::new(candidate).is_file() {
+                return candidate.to_string();
+            }
+        }
+    }
+    "node".to_string()
+}
+
 fn spawn_core_server_if_needed(host_port: &str) -> Option<Child> {
     if is_server_listening(host_port) {
         return None;
     }
 
     let (server_dir, entry_js) = find_core_server_entry()?;
-    let mut cmd = Command::new("node");
+    let mut cmd = Command::new(resolve_node_binary());
     cmd.arg(&entry_js)
         .current_dir(&server_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+
+    #[cfg(target_os = "macos")]
+    {
+        let existing_path = std::env::var("PATH").unwrap_or_default();
+        cmd.env("PATH", format!("/opt/homebrew/bin:/usr/local/bin:{existing_path}"));
+    }
 
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -133,7 +157,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![get_core_server_url])
         .build(tauri::generate_context!())
-        .expect("error while building All Access Windows desktop shell");
+        .expect("error while building All Access desktop shell");
 
     app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }) {

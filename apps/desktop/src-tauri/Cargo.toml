@@ -1,7 +1,7 @@
 [package]
 name = "all-access-desktop"
-version = "0.1.0"
-description = "All Access — Windows Live Production & Show-Control Desktop Shell"
+version = "0.2.0"
+description = "All Access — Live Production & Show-Control Desktop Shell (Windows & macOS)"
 edition = "2021"
 
 [build-dependencies]

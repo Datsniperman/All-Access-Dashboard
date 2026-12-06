@@ -45,7 +45,7 @@ pub fn send_midi_bytes(port_name_match: &str, bytes: &[u8]) -> Result<String, St
     let midi_out = MidiOutput::new("all-access-tx").map_err(|e| e.to_string())?;
     let ports = midi_out.ports();
     if ports.is_empty() {
-        return Err("No Windows MIDI output ports available".to_string());
+        return Err("No hardware MIDI output ports available".to_string());
     }
 
     let target = ports

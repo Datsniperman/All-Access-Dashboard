@@ -56,8 +56,15 @@ export function AudioDeviceMonitorWidget({
   const isSimulating = meters.engineState === 'simulated';
   const isStreaming = meters.engineState === 'streaming';
   const asioDevices = devices.filter((d) => d.driverType === 'asio');
-  const wasapiDevices = devices.filter((d) => d.driverType === 'wasapi');
-  const wasapiInputs = wasapiDevices.filter((d) => d.inputChannels > 0);
+  const systemDevices = devices.filter(
+    (d) => d.driverType === 'wasapi' || d.driverType === 'coreaudio' || d.driverType === 'alsa',
+  );
+  const wasapiInputs = systemDevices.filter((d) => d.inputChannels > 0);
+  const sysDriverLabel = devices.some((d) => d.driverType === 'coreaudio')
+    ? 'CoreAudio'
+    : devices.some((d) => d.driverType === 'alsa')
+      ? 'ALSA'
+      : 'WASAPI';
 
   const handleSaveNewRoute = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,7 +119,7 @@ export function AudioDeviceMonitorWidget({
             </span>
           </span>
           <span className="font-mono text-[10px] text-slate-500">
-            ({asioDevices.length} ASIO · {wasapiDevices.length} WASAPI · {midiPorts.length} MIDI)
+            ({asioDevices.length} ASIO · {systemDevices.length} {sysDriverLabel} · {midiPorts.length} MIDI)
           </span>
         </div>
 
@@ -121,9 +128,9 @@ export function AudioDeviceMonitorWidget({
             value={selectedCaptureDevice}
             onChange={(e) => setSelectedCaptureDevice(e.target.value)}
             className="max-w-[160px] rounded border border-[#232d3d] bg-[#111620] px-1.5 py-1 text-slate-200"
-            title="Select Windows WASAPI capture input"
+            title={`Select ${sysDriverLabel} capture input`}
           >
-            <option value="default-wasapi-in">Default WASAPI Input</option>
+            <option value="default-wasapi-in">Default {sysDriverLabel} Input</option>
             {wasapiInputs.map((d) => (
               <option key={d.id} value={d.name}>
                 {d.name} ({d.inputChannels}ch)
@@ -247,7 +254,7 @@ export function AudioDeviceMonitorWidget({
               }}
               className="rounded border border-[#263142] bg-[#0e131b] px-2 py-1 text-slate-200"
             >
-              <option value="default-wasapi-in">Default WASAPI Input</option>
+              <option value="default-wasapi-in">Default {sysDriverLabel} Input</option>
               {devices.map((d) => (
                 <option key={d.id} value={d.id}>
                   [{d.driverType.toUpperCase()}] {d.name}

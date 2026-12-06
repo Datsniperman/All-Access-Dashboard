@@ -193,6 +193,13 @@ export class PresetStore {
     if (row.is_default === 1) throw new Error('Cannot delete default preset');
 
     this.db.prepare('DELETE FROM presets WHERE id = ?').run(presetId);
+    try {
+      this.db
+        .prepare('UPDATE operators SET default_preset_id = NULL WHERE default_preset_id = ?')
+        .run(presetId);
+    } catch {
+      // operators table may not exist in minimal unit test DBs
+    }
     if (this.getActivePresetId() === presetId) {
       const remaining = this.listPresets();
       if (remaining[0]) this.activatePreset(remaining[0].id);

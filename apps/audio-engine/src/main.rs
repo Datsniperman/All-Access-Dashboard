@@ -121,7 +121,7 @@ impl CaptureSession {
 }
 
 fn find_wasapi_device(host: &cpal::Host, device_id: &str) -> Option<cpal::Device> {
-    if !device_id.is_empty() && device_id != "default-wasapi-in" {
+    if !device_id.is_empty() && !device_id.starts_with("default-") {
         let parts: Vec<&str> = device_id.split(':').collect();
         if let Ok(devs) = host.input_devices() {
             let list: Vec<cpal::Device> = devs.collect();
@@ -153,14 +153,14 @@ fn start_wasapi_capture(
 ) -> Result<CaptureSession, String> {
     let host = cpal::default_host();
     let device = find_wasapi_device(&host, device_id)
-        .ok_or_else(|| "No Windows WASAPI input device found".to_string())?;
+        .ok_or_else(|| "No native audio input device found".to_string())?;
     let dev_name = device
         .name()
-        .unwrap_or_else(|_| "Default WASAPI Input".to_string());
+        .unwrap_or_else(|_| "Default Audio Input".to_string());
 
     let default_cfg = device
         .default_input_config()
-        .map_err(|e| format!("Failed to query WASAPI input config: {e}"))?;
+        .map_err(|e| format!("Failed to query input config: {e}"))?;
     let channels = default_cfg.channels().max(1);
     let tracked_ch = (channels as usize).min(8);
     let sample_rate = default_cfg.sample_rate().0.max(requested_sr.min(48_000));

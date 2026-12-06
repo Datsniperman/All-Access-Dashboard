@@ -4,6 +4,9 @@
   "version": "0.2.0",
   "identifier": "com.allaccess.dashboard",
   "build": {
+    "beforeDevCommand": "npm run dev:web",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
     "frontendDist": "../../web/dist"
   },
   "app": {
@@ -13,8 +16,18 @@
         "title": "All Access — Live Production & Show Control",
         "width": 1440,
         "height": 900,
-        "backgroundColor": "#050608"
+        "minWidth": 900,
+        "minHeight": 620,
+        "backgroundColor": "#04060d"
       }
     ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "icon": ["icons/icon.png"],
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    }
   }
 }

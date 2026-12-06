@@ -53,9 +53,17 @@ import {
 } from './lib/themes';
 import { getHostUrl } from './lib/api';
 import { LiquidBackdrop } from './components/LiquidBackdrop';
-import { DashboardGrid } from './components/DashboardGrid';
 
-// Lazy-loaded heavy views & modals to keep initial mobile/low-end bundle parse ultra-fast
+// Lazy-loaded workspaces & modals so Login screen paints instantaneously with zero chunk duplication
+const DashboardGrid = lazy(() =>
+  import('./components/DashboardGrid').then((m) => ({ default: m.DashboardGrid })),
+);
+const DeskWorkspace = lazy(() =>
+  import('./components/DeskWorkspace').then((m) => ({ default: m.DeskWorkspace })),
+);
+const CrewWorkspace = lazy(() =>
+  import('./components/CrewWorkspace').then((m) => ({ default: m.CrewWorkspace })),
+);
 const ShowCallerView = lazy(() =>
   import('./components/ShowCallerView').then((m) => ({ default: m.ShowCallerView })),
 );
@@ -91,27 +99,6 @@ const SavePresetModal = lazy(() =>
 );
 const LaunchLoginView = lazy(() =>
   import('./components/LaunchLoginView').then((m) => ({ default: m.LaunchLoginView })),
-);
-const ConsoleMirrorWidget = lazy(() =>
-  import('./components/widgets/ConsoleMirrorWidget').then((m) => ({
-    default: m.ConsoleMirrorWidget,
-  })),
-);
-const CrewPagingWidget = lazy(() =>
-  import('./components/widgets/CrewPagingWidget').then((m) => ({
-    default: m.CrewPagingWidget,
-  })),
-);
-const TapLinkSignageWidget = lazy(() =>
-  import('./components/widgets/TapLinkSignageWidget').then((m) => ({
-    default: m.TapLinkSignageWidget,
-  })),
-);
-const SplMeterWidget = lazy(() =>
-  import('./components/widgets/SplMeterWidget').then((m) => ({ default: m.SplMeterWidget })),
-);
-const RtaAnalyzerWidget = lazy(() =>
-  import('./components/widgets/RtaAnalyzerWidget').then((m) => ({ default: m.RtaAnalyzerWidget })),
 );
 
 const WIDGET_CATALOG: Array<{
@@ -1222,86 +1209,55 @@ export function App() {
                 onClearStageMessage={clearStageMessage}
               />
             ) : viewMode === 'desk' && !useAdaptiveMobile ? (
-              <main className="flex-1 space-y-4 overflow-auto p-4">
-                <div className="studio-card rounded-2xl p-4">
-                  <ConsoleMirrorWidget
-                    state={snapshot.consoleMirror}
-                    canOperate={canOperateAudio}
-                    onSetModel={(model) => sendConsoleCommand({ action: 'set_model', model })}
-                    onSetFader={(ch, faderDb) =>
-                      sendConsoleCommand({ action: 'set_fader', ch, faderDb })
-                    }
-                    onToggleMute={(ch) => sendConsoleCommand({ action: 'toggle_mute', ch })}
-                    onToggleSolo={(ch) => sendConsoleCommand({ action: 'toggle_solo', ch })}
-                    onToggleAutomixHold={() =>
-                      sendConsoleCommand({ action: 'toggle_automix_hold' })
-                    }
-                    onPushPcoNames={() =>
-                      sendConsoleCommand({ action: 'push_pco_names', roomId: selectedRoomId })
-                    }
-                  />
-                </div>
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                  <div className="studio-card rounded-2xl p-4">
-                    <SplMeterWidget
-                      meters={audioMeters}
-                      routes={snapshot.audioRoutes}
-                      smaart={snapshot.smaart}
-                      settings={{}}
-                      isAdmin={isAdmin}
-                      onUpdateSettings={() => {}}
-                      onSaveAudioRoute={setAudioRoute}
-                      onResetLeq={resetAudioLeq}
-                      onToggleSimulation={toggleAudioSimulation}
-                    />
-                  </div>
-                  <div className="studio-card rounded-2xl p-4 lg:col-span-2">
-                    <RtaAnalyzerWidget
-                      spectrum={rtaSpectrum}
-                      onChangeSmoothing={setRtaSmoothing}
-                      onToggleSimulation={toggleAudioSimulation}
-                    />
-                  </div>
-                </div>
-              </main>
+              <DeskWorkspace
+                snapshot={snapshot}
+                audioMeters={audioMeters}
+                rtaSpectrum={rtaSpectrum}
+                selectedRoomId={selectedRoomId}
+                isAdmin={isAdmin}
+                canOperateAudio={canOperateAudio}
+                onSetModel={(model) => sendConsoleCommand({ action: 'set_model', model })}
+                onSetFader={(ch, faderDb) =>
+                  sendConsoleCommand({ action: 'set_fader', ch, faderDb })
+                }
+                onToggleMute={(ch) => sendConsoleCommand({ action: 'toggle_mute', ch })}
+                onToggleSolo={(ch) => sendConsoleCommand({ action: 'toggle_solo', ch })}
+                onToggleAutomixHold={() =>
+                  sendConsoleCommand({ action: 'toggle_automix_hold' })
+                }
+                onPushPcoNames={(rid) =>
+                  sendConsoleCommand({ action: 'push_pco_names', roomId: rid })
+                }
+                onSaveAudioRoute={setAudioRoute}
+                onResetLeq={resetAudioLeq}
+                onToggleSimulation={toggleAudioSimulation}
+                onChangeSmoothing={setRtaSmoothing}
+              />
             ) : viewMode === 'crew' && !useAdaptiveMobile ? (
-              <main className="grid flex-1 grid-cols-1 gap-4 overflow-auto p-4 lg:grid-cols-2">
-                <div className="studio-card rounded-2xl p-4">
-                  <CrewPagingWidget
-                    operators={snapshot.operators}
-                    pages={snapshot.crewPages}
-                    presence={snapshot.crewPresence}
-                    currentOperator={currentOperator}
-                    canOperate={canOperateShow || canOperateAudio}
-                    onSendPage={(targetOperatorId, message, urgent) =>
-                      sendCrewCommand({ action: 'send_page', targetOperatorId, message, urgent })
-                    }
-                    onConfirmPage={(pageId) =>
-                      sendCrewCommand({ action: 'confirm_page', pageId })
-                    }
-                    onSetCheckIn={(checkedIn) =>
-                      sendCrewCommand({ action: 'check_in', checkedIn })
-                    }
-                  />
-                </div>
-                <div className="studio-card rounded-2xl p-4">
-                  <TapLinkSignageWidget
-                    roomId={selectedRoomId}
-                    tapLink={snapshot.tapLink}
-                    childCall={activeChildCall}
-                    timingHistory={snapshot.serviceTimingHistory}
-                    isAdmin={isAdmin}
-                    canOperateShow={canOperateShow}
-                    onSetChildCall={(rid, code, note) =>
-                      sendTapLinkCommand({ action: 'child_call_set', roomId: rid, code, note })
-                    }
-                    onClearChildCall={(rid) =>
-                      sendTapLinkCommand({ action: 'child_call_clear', roomId: rid })
-                    }
-                    onSaveTapLink={saveTapLinkConfig}
-                  />
-                </div>
-              </main>
+              <CrewWorkspace
+                snapshot={snapshot}
+                selectedRoomId={selectedRoomId}
+                currentOperator={currentOperator}
+                isAdmin={isAdmin}
+                canOperateShow={canOperateShow}
+                canOperateAudio={canOperateAudio}
+                onSendPage={(targetOperatorId, message, urgent) =>
+                  sendCrewCommand({ action: 'send_page', targetOperatorId, message, urgent })
+                }
+                onConfirmPage={(pageId) =>
+                  sendCrewCommand({ action: 'confirm_page', pageId })
+                }
+                onSetCheckIn={(checkedIn) =>
+                  sendCrewCommand({ action: 'check_in', checkedIn })
+                }
+                onSetChildCall={(rid, code, note) =>
+                  sendTapLinkCommand({ action: 'child_call_set', roomId: rid, code, note })
+                }
+                onClearChildCall={(rid) =>
+                  sendTapLinkCommand({ action: 'child_call_clear', roomId: rid })
+                }
+                onSaveTapLink={saveTapLinkConfig}
+              />
             ) : useAdaptiveMobile ? (
               <MobileAdaptiveShell
                 viewport={viewport}
@@ -1386,15 +1342,15 @@ export function App() {
         </div>
 
         {showAddModal && canEditCurrentPreset && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
-            <div className="studio-card flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl p-5">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
+            <div className="studio-card glass-modal-enter flex max-h-[85vh] w-full max-w-3xl flex-col rounded-[28px] p-5">
               <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
                 <div>
                   <h2 className="text-sm font-bold uppercase tracking-wider text-slate-100">
                     Add Widget to {activePreset.name}
                   </h2>
                   <p className="text-xs text-slate-400">
-                    18 modular production cards snap cleanly to the 12-column grid.
+                    {WIDGET_CATALOG.length} modular production cards snap cleanly to the 12-column grid.
                   </p>
                 </div>
                 <button

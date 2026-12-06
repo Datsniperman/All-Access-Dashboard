@@ -69,17 +69,49 @@ fn enumerate_asio_registry() -> Vec<AudioDeviceInfo> {
     Vec::new()
 }
 
+fn system_driver_type() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "coreaudio"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "alsa"
+    }
+    #[cfg(windows)]
+    {
+        "wasapi"
+    }
+}
+
+fn system_driver_prefix() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "CoreAudio"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "ALSA"
+    }
+    #[cfg(windows)]
+    {
+        "WASAPI"
+    }
+}
+
 fn enumerate_wasapi_cpal() -> Vec<AudioDeviceInfo> {
     use cpal::traits::{DeviceTrait, HostTrait};
 
     let mut out = Vec::new();
     let host = cpal::default_host();
+    let driver = system_driver_type();
+    let prefix = system_driver_prefix();
 
     if let Ok(input_devices) = host.input_devices() {
         for (idx, dev) in input_devices.enumerate() {
             let name = dev
                 .name()
-                .unwrap_or_else(|_| format!("WASAPI Input {}", idx + 1));
+                .unwrap_or_else(|_| format!("{prefix} Input {}", idx + 1));
             let lower = name.to_lowercase();
             let (channels, default_sr, rates) = match dev.default_input_config() {
                 Ok(cfg) => {
@@ -95,9 +127,9 @@ fn enumerate_wasapi_cpal() -> Vec<AudioDeviceInfo> {
             };
 
             out.push(AudioDeviceInfo {
-                id: format!("wasapi-in:{}:{}", idx, sanitize_id(&name)),
+                id: format!("{driver}-in:{idx}:{}", sanitize_id(&name)),
                 name,
-                driver_type: "wasapi".to_string(),
+                driver_type: driver.to_string(),
                 is_dante: lower.contains("dante"),
                 input_channels: channels,
                 output_channels: 0,

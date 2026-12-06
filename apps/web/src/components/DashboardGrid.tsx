@@ -191,6 +191,19 @@ export const DashboardGrid = memo(function DashboardGrid({
     'production-notes',
   ]);
 
+  if (preset.widgets.length === 0) {
+    return (
+      <div className="glass-enter flex flex-1 items-center justify-center p-6">
+        <div className="studio-card max-w-md rounded-[28px] p-6 text-center">
+          <div className="text-sm font-bold text-white">{preset.name} is empty</div>
+          <p className="mt-1.5 text-xs text-white/60">
+            Click <strong>Add Widget</strong> in the top bar (or switch to a preset view) to add timers, audio meters, console faders, or NDI monitors to this saved dashboard.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <ResponsiveGridLayout
       className="layout"

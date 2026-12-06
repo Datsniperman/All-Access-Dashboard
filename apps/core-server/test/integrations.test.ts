@@ -868,6 +868,11 @@ test('Personal account signup, default dashboard preference, and personal saved 
       headers: { 'x-operator-token': regJson.token },
     });
     assert.equal(delRes.status, 200);
+
+    const meAfterDel = (await (
+      await fetch(`${address}/api/auth/me`, { headers: { 'x-operator-token': regJson.token } })
+    ).json()) as { operator: { defaultPresetId: string | null } };
+    assert.equal(meAfterDel.operator.defaultPresetId, null);
   } finally {
     await server.stop();
   }

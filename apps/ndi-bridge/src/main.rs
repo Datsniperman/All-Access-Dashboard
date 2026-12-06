@@ -67,38 +67,100 @@ struct ListedNdiSource {
     url: String,
 }
 
-fn find_ndi_dll() -> Option<PathBuf> {
-    let env_vars = ["NDI_RUNTIME_DIR_V6", "NDI_RUNTIME_DIR_V5", "NDI_RUNTIME_DIR_V4"];
+#[cfg(windows)]
+fn ndi_lib_filename() -> &'static str {
+    "Processing.NDI.Lib.x64.dll"
+}
+
+#[cfg(target_os = "macos")]
+fn ndi_lib_filename() -> &'static str {
+    "libndi.dylib"
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn ndi_lib_filename() -> &'static str {
+    "libndi.so"
+}
+
+fn find_ndi_lib() -> Option<PathBuf> {
+    let lib_name = ndi_lib_filename();
+    let env_vars = [
+        "NDI_RUNTIME_DIR_V6",
+        "NDI_RUNTIME_DIR_V5",
+        "NDI_RUNTIME_DIR_V4",
+        "NDI_RUNTIME_DIR",
+    ];
     for var in env_vars {
         if let Ok(dir) = env::var(var) {
-            let p = PathBuf::from(dir).join("Processing.NDI.Lib.x64.dll");
+            let p = PathBuf::from(&dir).join(lib_name);
+            if p.exists() {
+                return Some(p);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let dylib_fallback = PathBuf::from(&dir).join("libndi_licenses.dylib");
+                if dylib_fallback.exists() && p.exists() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let known = [
+            r"C:\Program Files\NDI\NDI 6 Runtime\v6\Processing.NDI.Lib.x64.dll",
+            r"C:\Program Files\NDI\NDI 5 Runtime\v5\Processing.NDI.Lib.x64.dll",
+            r"C:\Program Files\NDI\NDI 4 Runtime\v4\Processing.NDI.Lib.x64.dll",
+            r"C:\Program Files\NDI\NDI 6 Tools\Studio Monitor\Processing.NDI.Lib.x64.dll",
+            r"C:\Program Files\NDI\NDI 5 Tools\Studio Monitor\Processing.NDI.Lib.x64.dll",
+            r"C:\Program Files\Capture 2023\Processing.NDI.Lib.x64.dll",
+        ];
+        for k in known {
+            let p = PathBuf::from(k);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+
+        if let Ok(entries) = std::fs::read_dir(r"C:\Program Files") {
+            for entry in entries.flatten() {
+                let candidate = entry.path().join(lib_name);
+                if candidate.exists() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let known = [
+            "/Library/NDI SDK for Apple/lib/macOS/libndi.dylib",
+            "/Library/Application Support/NewTek/NDI/libndi.dylib",
+            "/Applications/NDI Video Monitor.app/Contents/Frameworks/libndi.dylib",
+            "/usr/local/lib/libndi.dylib",
+            "/opt/homebrew/lib/libndi.dylib",
+        ];
+        for k in known {
+            let p = PathBuf::from(k);
             if p.exists() {
                 return Some(p);
             }
         }
     }
 
-    let known = [
-        r"C:\Program Files\NDI\NDI 6 Runtime\v6\Processing.NDI.Lib.x64.dll",
-        r"C:\Program Files\NDI\NDI 5 Runtime\v5\Processing.NDI.Lib.x64.dll",
-        r"C:\Program Files\NDI\NDI 4 Runtime\v4\Processing.NDI.Lib.x64.dll",
-        r"C:\Program Files\NDI\NDI 6 Tools\Studio Monitor\Processing.NDI.Lib.x64.dll",
-        r"C:\Program Files\NDI\NDI 5 Tools\Studio Monitor\Processing.NDI.Lib.x64.dll",
-        r"C:\Program Files\Capture 2023\Processing.NDI.Lib.x64.dll",
-    ];
-    for k in known {
-        let p = PathBuf::from(k);
-        if p.exists() {
-            return Some(p);
-        }
-    }
-
-    // Search one level inside C:\Program Files for any app bundling Processing.NDI.Lib.x64.dll
-    if let Ok(entries) = std::fs::read_dir(r"C:\Program Files") {
-        for entry in entries.flatten() {
-            let candidate = entry.path().join("Processing.NDI.Lib.x64.dll");
-            if candidate.exists() {
-                return Some(candidate);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let known = [
+            "/usr/local/lib/libndi.so",
+            "/usr/lib/libndi.so",
+            "/usr/lib/x86_64-linux-gnu/libndi.so",
+        ];
+        for k in known {
+            let p = PathBuf::from(k);
+            if p.exists() {
+                return Some(p);
             }
         }
     }
@@ -107,12 +169,13 @@ fn find_ndi_dll() -> Option<PathBuf> {
 }
 
 fn load_ndi_library() -> Result<Library, String> {
-    if let Some(path) = find_ndi_dll() {
+    let lib_name = ndi_lib_filename();
+    if let Some(path) = find_ndi_lib() {
         unsafe { Library::new(&path) }
             .map_err(|e| format!("Failed loading {}: {e}", path.display()))
     } else {
-        unsafe { Library::new("Processing.NDI.Lib.x64.dll") }
-            .map_err(|e| format!("Processing.NDI.Lib.x64.dll not found on system: {e}"))
+        unsafe { Library::new(lib_name) }
+            .map_err(|e| format!("{lib_name} not found on system: {e}"))
     }
 }
 

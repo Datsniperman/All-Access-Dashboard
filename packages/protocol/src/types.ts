@@ -183,7 +183,7 @@ export interface DashboardPreset {
 
 // ---------------- Audio / SPL / RTA / MIDI (Phase 2 & 3) ----------------
 
-export type AudioDriverType = 'asio' | 'wasapi';
+export type AudioDriverType = 'asio' | 'wasapi' | 'coreaudio' | 'alsa';
 export type AudioRouteTarget = 'spl_rta' | 'broadcast_meter' | 'comms_stt' | 'unassigned';
 export type RtaSmoothing = '1/3' | '1/6' | '1/12';
 

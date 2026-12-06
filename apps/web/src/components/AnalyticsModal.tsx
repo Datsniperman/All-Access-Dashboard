@@ -80,8 +80,8 @@ export function AnalyticsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
-      <div className="studio-card flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
+      <div className="studio-card glass-modal-enter flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-[28px]">
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/15 text-emerald-300">
