@@ -84,6 +84,13 @@ export class AuthStore {
     if (!cols.some((c) => c.name === 'default_preset_id')) {
       this.db.exec(`ALTER TABLE operators ADD COLUMN default_preset_id TEXT;`);
     }
+
+    // Backfill default saved dashboard bindings for migrated databases
+    this.db.exec(`
+      UPDATE operators SET default_preset_id = 'preset-multi-room-td' WHERE username IN ('admin', 'td') AND default_preset_id IS NULL;
+      UPDATE operators SET default_preset_id = 'preset-foh-audio' WHERE username = 'foh' AND default_preset_id IS NULL;
+      UPDATE operators SET default_preset_id = 'preset-portable-essential' WHERE username = 'stage' AND default_preset_id IS NULL;
+    `);
   }
 
   private seedDefaultsIfEmpty(): void {

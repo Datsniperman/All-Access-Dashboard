@@ -2097,9 +2097,12 @@ export async function createCoreServer(options: CoreServerOptions): Promise<Core
     await app.register(fastifyStatic, {
       root: options.webDistDir,
       prefix: '/',
+      cacheControl: false,
       setHeaders(res, filePath) {
         if (filePath.includes(`${path.sep}assets${path.sep}`) || filePath.includes('/assets/')) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'no-cache');
         }
       },
     });
